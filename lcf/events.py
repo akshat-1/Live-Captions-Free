@@ -1,0 +1,90 @@
+"""Caption event schema (lcf.v1) shared by the engine, sinks, overlay and browser extension.
+
+All times are *session seconds* (monotonic, 0 = engine start). Consumers must ignore unknown fields.
+Run ``python -m lcf.events > schema/lcf.v1.json`` to export the JSON Schema for non-Python clients.
+"""
+from __future__ import annotations
+
+import json
+from typing import Annotated, Literal, Union
+
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+
+SCHEMA = "lcf.v1"
+
+
+class _Base(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    schema_: Literal["lcf.v1"] = Field(default=SCHEMA, alias="schema")
+    seq: int = 0                 # monotonically increasing per engine session
+    t_emit: float = 0.0          # session seconds when the engine emitted this event
+
+
+class Word(BaseModel):
+    w: str
+    t0: float
+    t1: float
+    speaker: str | None = None
+
+
+class Tentative(_Base):
+    """Fast, unconfirmed text for the utterance currently being spoken (replaces the previous one)."""
+    type: Literal["tentative"] = "tentative"
+    stream_id: str
+    utt_id: str
+    text: str
+    words: list[Word] = Field(default_factory=list)
+
+
+class Commit(_Base):
+    """Final text for one caption line, with its speaker."""
+    type: Literal["commit"] = "commit"
+    stream_id: str
+    seg_id: str
+    speaker: str
+    speaker_conf: float
+    text: str
+    words: list[Word]
+    t0: float
+    t1: float
+    utt_id: str | None = None
+
+
+class Relabel(_Base):
+    """The diarizer changed its mind: these recently committed lines belong to another speaker."""
+    type: Literal["relabel"] = "relabel"
+    seg_ids: list[str]
+    old_speaker: str
+    new_speaker: str
+
+
+class Status(_Base):
+    """Health/telemetry, about once per second."""
+    type: Literal["status"] = "status"
+    feed: str
+    state: Literal["starting", "attached", "detached", "paused", "stopped"]
+    lag_ms: float = 0.0
+    vram_mb: float = 0.0
+    rss_mb: float = 0.0
+    dropped_blocks: int = 0
+    detail: dict[str, float | int | str] = Field(default_factory=dict)
+
+
+Event = Annotated[Union[Tentative, Commit, Relabel, Status], Field(discriminator="type")]
+_adapter: TypeAdapter[Event] = TypeAdapter(Event)
+
+
+def to_json(ev: _Base) -> str:
+    return ev.model_dump_json(by_alias=True)
+
+
+def from_json(raw: str | bytes) -> Tentative | Commit | Relabel | Status:
+    return _adapter.validate_json(raw)
+
+
+def json_schema() -> dict:
+    return _adapter.json_schema(by_alias=True)
+
+
+if __name__ == "__main__":
+    print(json.dumps(json_schema(), indent=2))

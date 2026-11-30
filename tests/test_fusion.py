@@ -1,0 +1,142 @@
+import numpy as np
+
+from lcf.config import FusionCfg
+from lcf.events import Commit, Relabel, Tentative
+from lcf.fusion.aligner import SpeakerTimeline
+from lcf.fusion.state import Fusion
+from lcf.interfaces import AsrUpdate, AsrWord, DiarFrames
+
+FS = 0.08
+
+
+def frames(turns, t_end, n_spk=4, t0=0.0):
+    """turns: list of (t0, t1, speaker_index) -> DiarFrames covering [t0, t_end)."""
+    n = int(round((t_end - t0) / FS))
+    p = np.zeros((n, n_spk), np.float32)
+    for a, b, s in turns:
+        p[int(round((a - t0) / FS)):int(round((b - t0) / FS)), s] = 0.95
+    return DiarFrames(t0=t0, frame_s=FS, probs=p)
+
+
+def words(spec):
+    """spec: list of (word, t0, t1)."""
+    return [AsrWord(w, a, b) for w, a, b in spec]
+
+
+def make(cfg=None):
+    out = []
+    f = Fusion(cfg or FusionCfg(), 4, out.append, clock=lambda: 0.0)
+    return f, out
+
+
+def final_lines(events):
+    last = {}
+    for e in events:
+        if isinstance(e, Commit):
+            last[e.seg_id] = e
+        elif isinstance(e, Relabel):
+            for s in e.seg_ids:
+                last[s] = last[s].model_copy(update={"speaker": e.new_speaker})
+    return [(c.speaker, c.text) for c in last.values()]
+
+
+def test_aligner_picks_max_overlap_and_flags_overlap():
+    tl = SpeakerTimeline(4)
+    tl.add(frames([(0, 1.0, 0), (0.8, 2.0, 1)], 2.0))
+    assert tl.word_speaker(0.1, 0.5).speaker == 0
+    assert tl.word_speaker(1.2, 1.6).speaker == 1
+    ws = tl.word_speaker(0.82, 0.98)
+    assert ws.overlap
+
+
+def test_two_speakers_get_two_lines():
+    f, out = make()
+    f.on_diar("r", frames([(0, 1.6, 0), (2.6, 4.0, 1)], 5.0))
+    f.on_asr("r", "u1", AsrUpdate(words(
+        [("hello", 0.1, 0.5), ("there", 0.6, 1.0), ("friend", 1.0, 1.5)]), 3, final=True), now=1.6)
+    f.on_asr("r", "u2", AsrUpdate(words([("hi", 2.7, 3.0), ("back", 3.1, 3.6)]), 2, final=True), now=3.7)
+    f.tick("r", 5.0)
+    assert final_lines(out) == [("SPEAKER_01", "hello there friend"), ("SPEAKER_02", "hi back")]
+
+
+def test_words_wait_for_diarization_then_commit():
+    f, out = make()
+    f.on_asr("r", "u1", AsrUpdate(words([("a", 0.0, 0.3), ("b", 0.3, 0.6)]), 1), now=0.7)
+    assert not any(isinstance(e, Commit) for e in out)              # no diarization yet
+    assert any(isinstance(e, Tentative) and e.text == "a b" for e in out)
+    f.on_diar("r", frames([(0, 1.0, 0)], 1.0))
+    f.tick("r", 1.0)
+    commits = [e for e in out if isinstance(e, Commit)]
+    assert commits and commits[-1].text == "a" and commits[-1].speaker == "SPEAKER_01"
+    tent = [e for e in out if isinstance(e, Tentative)][-1]
+    assert tent.text == "b"                                          # only the uncommitted tail
+
+
+def test_hysteresis_suppresses_short_flicker():
+    f, out = make()
+    # speaker 0 talks continuously; the diarizer blips to speaker 1 for 160 ms in the middle
+    f.on_diar("r", frames([(0, 1.0, 0), (1.0, 1.16, 1), (1.16, 2.5, 0)], 3.0))
+    ws = [("w%d" % i, 0.2 * i, 0.2 * i + 0.18) for i in range(12)]
+    f.on_asr("r", "u1", AsrUpdate(words(ws), 12, final=True), now=2.5)
+    f.tick("r", 3.0)
+    lines = final_lines(out)
+    assert len(lines) == 1 and lines[0][0] == "SPEAKER_01"
+    assert f.streams["r"].n_flicker_suppressed >= 1
+
+
+def test_real_switch_inside_a_run_is_accepted():
+    f, out = make()
+    f.on_diar("r", frames([(0, 1.2, 0), (1.2, 3.0, 1)], 3.0))
+    ws = [("w%d" % i, 0.2 * i, 0.2 * i + 0.18) for i in range(14)]   # no pauses
+    f.on_asr("r", "u1", AsrUpdate(words(ws), 14, final=True), now=3.0)
+    f.tick("r", 3.5)
+    assert [s for s, _ in final_lines(out)] == ["SPEAKER_01", "SPEAKER_02"]
+
+
+def test_guess_after_timeout_then_relabel():
+    cfg = FusionCfg(max_wait_ms=500)
+    f, out = make(cfg)
+    f.on_diar("r", frames([(0, 1.0, 1)], 1.0))                    # earlier speech: speaker 1
+    f.on_asr("r", "u1", AsrUpdate(words([("x", 0.1, 0.5)]), 1, final=True), now=0.6)
+    f.tick("r", 2.0)
+    # new utterance; diarizer is late, so after max_wait the word is guessed (inherits SPEAKER_02)
+    f.on_asr("r", "u2", AsrUpdate(words([("late", 3.0, 3.4), ("word", 3.4, 3.8)]), 2, final=True), now=3.9)
+    f.tick("r", 4.5)
+    commits = [e for e in out if isinstance(e, Commit)]
+    assert commits[-1].text == "late word" and commits[-1].speaker == "SPEAKER_02"
+    # diarizer catches up and says it was speaker index 2 -> relabel
+    f.on_diar("r", frames([(3.0, 3.9, 2)], 4.5, t0=1.0))
+    f.tick("r", 4.6)
+    rel = [e for e in out if isinstance(e, Relabel)]
+    assert rel and rel[-1].new_speaker == "SPEAKER_03"
+
+
+def test_mic_stream_is_always_you_and_immediate():
+    f, out = make()
+    f.on_asr("mic", "m1", AsrUpdate(words([("yes", 0.0, 0.3), ("ok", 0.4, 0.6)]), 1), now=0.7, local=True)
+    c = [e for e in out if isinstance(e, Commit)]
+    assert c and c[-1].speaker == "You" and c[-1].text == "yes"
+
+
+def test_pause_starts_a_new_line_same_speaker():
+    f, out = make()
+    f.on_diar("r", frames([(0, 4.0, 0)], 4.0))
+    f.on_asr("r", "u1", AsrUpdate(words([("one", 0.0, 0.4)]), 1, final=True), now=0.5)
+    f.on_asr("r", "u2", AsrUpdate(words([("two", 2.0, 2.4)]), 1, final=True), now=2.5)
+    f.tick("r", 4.0)
+    assert final_lines(out) == [("SPEAKER_01", "one"), ("SPEAKER_01", "two")]
+
+
+def test_committed_text_never_changes_and_seq_increases():
+    f, out = make()
+    f.on_diar("r", frames([(0, 3.0, 0)], 3.0))
+    f.on_asr("r", "u1", AsrUpdate(words([("a", 0.0, 0.3)]), 0), now=0.3)
+    f.on_asr("r", "u1", AsrUpdate(words([("a", 0.0, 0.3), ("b", 0.3, 0.6)]), 1), now=0.7)
+    f.on_asr("r", "u1", AsrUpdate(words([("a", 0.0, 0.3), ("b", 0.3, 0.6), ("c", 0.6, 0.9)]), 3, final=True), now=1.0)
+    f.tick("r", 3.0)
+    commits = [e for e in out if isinstance(e, Commit)]
+    for prev, nxt in zip(commits, commits[1:]):
+        assert nxt.text.startswith(prev.text)
+    seqs = [e.seq for e in out]
+    assert seqs == sorted(seqs) and len(set(seqs)) == len(seqs)
+    assert [e for e in out if isinstance(e, Tentative)][-1].text == ""   # tentative cleared at the end

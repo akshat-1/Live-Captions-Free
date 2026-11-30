@@ -1,0 +1,58 @@
+# Live-Captions-Free default settings. Override with --config my.toml (only the keys you change).
+# Times are in seconds unless the key name says otherwise.
+
+[runtime]
+language = "en"                 # picks the ASR entry in models.toml
+models_dir = "~/.cache/lcf/models"
+# Extra folders searched for CUDA 13 + cuDNN 9 libraries (loaded before ONNX Runtime starts).
+# Empty list = rely on the system / venv. The default reuses an existing PyTorch venv's copies.
+cuda_lib_dirs = [
+  "~/Documents/Diffusion/.venv311/lib/python3.11/site-packages/nvidia/cu13/lib",
+  "~/Documents/Diffusion/.venv311/lib/python3.11/site-packages/nvidia/cudnn/lib",
+]
+vram_limit_mb = 4200            # hard ceiling for our process (ONNX Runtime arenas are capped to fit)
+
+[audio]
+sample_rate = 16000
+block_ms = 20                   # capture block size
+ring_seconds = 30               # per-stream audio history kept in memory (drop-oldest when full)
+max_drift_ms = 20               # re-anchor a stream's timeline when its clock drifts more than this
+drift_window_s = 5              # how much history is used to estimate drift
+
+[vad]
+threshold_on = 0.5              # speech starts when probability >= this
+threshold_off = 0.35            # ...and may end when it falls below this
+preroll_ms = 200                # audio kept from before speech start (protects first syllable)
+hangover_ms = 300               # how long speech must be absent before the gate closes
+min_speech_ms = 120             # ignore blips shorter than this
+
+[asr]
+chunk_ms = 160                  # must match the exported model (80/160/560/1120 variants)
+tail_pad_ms = 480               # silence fed after speech ends so the last words are flushed
+max_utterance_s = 25            # force a reset of very long utterances to keep memory bounded
+provider = "cuda"               # "cuda" or "cpu" (cpu uses the int8 model)
+num_threads = 2
+
+[diar]
+enabled = true
+provider = "cuda"
+# NVIDIA's "low latency" streaming profile for Sortformer v2.1 (units: 80 ms model frames)
+chunk_len = 6
+right_context = 7
+fifo_len = 188
+spkcache_len = 188
+spkcache_update_period = 144
+max_speakers = 4
+speech_threshold = 0.5          # per-speaker probability that counts as "talking"
+
+[fusion]
+wait_after_word_ms = 300        # wait for diarization to cover a word's end + this much
+max_wait_ms = 1500              # ...but never longer than this before committing with a best guess
+hysteresis_ms = 400             # a mid-sentence speaker switch must persist this long to be accepted
+segment_gap_ms = 700            # a pause this long ends a caption line
+relabel_window_s = 5            # committed lines this recent may still be relabelled
+local_speaker_name = "You"
+
+[output]
+log_dir = "logs"
+console = true

@@ -1,0 +1,141 @@
+"""lcf-bench: run the milestone gates and print pass/fail tables.
+
+  lcf-bench ingest --minutes 10 --file testdata/ES2004a.Mix-Headset.wav      # Gate 1 (replay)
+  lcf-bench ingest --minutes 10 --app firefox                                 # Gate 1 (live app)
+  lcf-bench ingest --minutes 2 --isolation                                    # Gate 1 isolation test
+  lcf-bench asr-diar --clip testdata/ES2004a.Mix-Headset.wav --rttm testdata/ES2004a.rttm \
+                     --start 240 --duration 300 --silence testdata/silence_music.wav  # Gate 2
+  lcf-bench score --log logs/x.jsonl --rttm testdata/ES2004a.rttm             # re-score a log
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from pathlib import Path
+
+from rich.console import Console
+from rich.table import Table
+
+from lcf.cli.common import setup_logging
+
+CHIME = "/usr/share/sounds/freedesktop/stereo/message-new-instant.oga"
+
+
+def table(title: str, rows: list[tuple[str, str, bool]]) -> bool:
+    t = Table(title=title, show_lines=False)
+    t.add_column("check")
+    t.add_column("measured")
+    t.add_column("result")
+    ok = True
+    for name, val, passed in rows:
+        ok &= passed
+        t.add_row(name, val, "[green]PASS[/]" if passed else "[red]FAIL[/]")
+    Console().print(t)
+    return ok
+
+
+def main(argv: list[str] | None = None) -> None:
+    p = argparse.ArgumentParser(prog="lcf-bench", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    g1 = sub.add_parser("ingest", help="Gate 1: capture reliability")
+    g1.add_argument("--minutes", type=float, default=10)
+    g1.add_argument("--file")
+    g1.add_argument("--app")
+    g1.add_argument("--mic", action="store_true")
+    g1.add_argument("--isolation", action="store_true",
+                    help="also run the app-isolation test on a temporary silent null sink")
+    g1.add_argument("--isolation-minutes", type=float, default=1.0)
+
+    g2 = sub.add_parser("asr-diar", help="Gate 2: latency + accuracy on a replayed clip")
+    g2.add_argument("--clip", required=True)
+    g2.add_argument("--rttm", required=True)
+    g2.add_argument("--start", type=float)
+    g2.add_argument("--duration", type=float)
+    g2.add_argument("--speed", type=float, default=1.0)
+    g2.add_argument("--silence", help="silence/music clip that must produce zero words")
+    g2.add_argument("--asr-device", choices=["cuda", "cpu"])
+    g2.add_argument("--diar-device", choices=["cuda", "cpu"])
+    g2.add_argument("--show", action="store_true", help="print caption lines while running")
+
+    sc = sub.add_parser("score", help="score an existing session log")
+    sc.add_argument("--log", required=True)
+    sc.add_argument("--rttm", required=True)
+    sc.add_argument("--start", type=float)
+
+    for sp in (g1, g2, sc):
+        sp.add_argument("--out", default="reports")
+        sp.add_argument("-v", "--verbose", action="store_true")
+    a = p.parse_args(argv)
+    setup_logging(a.verbose, quiet_console=True)
+
+    from lcf.config import load_settings
+    from lcf.bench import gates, metrics as M
+
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+
+    if a.cmd == "ingest":
+        from lcf.sources.pipewire_app import MicSource, PipeWireAppSource
+        from lcf.sources.replay import FileReplaySource
+        s = load_settings()
+        srcs = []
+        if a.file:
+            srcs.append(FileReplaySource(a.file, speed=1.0))
+        if a.app:
+            srcs.append(PipeWireAppSource(a.app))
+        if a.mic:
+            srcs.append(MicSource())
+        res: dict = {"streams": {}}
+        if srcs:
+            res = gates.run_ingest(srcs, a.minutes * 60, s)
+            res.pop("_audio", None)
+        iso = None
+        if a.isolation:
+            speech = a.file or str(Path("testdata/ES2004a.Mix-Headset.wav"))
+            iso = gates.isolation_test(s, a.isolation_minutes * 60, speech, CHIME)
+            if not srcs:
+                res = {"streams": {}, "rss_mb_start": None, "rss_mb_end": None, "rss_growth_mb": 0.0}
+        report = {"gate": 1, "ingest": res, "isolation": iso}
+        M.dump(report, out / f"gate1-{stamp}.json")
+        ok = table("Gate 1 — getting audio in reliably", gates.gate1_verdict(res, iso, a.minutes * 60)
+                   if srcs else gates.gate1_verdict({"streams": {}, "rss_mb_start": None,
+                                                     "rss_mb_end": None, "rss_growth_mb": 0.0}, iso, 0))
+        print(f"report: {out / f'gate1-{stamp}.json'}")
+        raise SystemExit(0 if ok else 1)
+
+    if a.cmd == "asr-diar":
+        over: dict = {}
+        if a.asr_device:
+            over["asr"] = {"provider": a.asr_device}
+        if a.diar_device:
+            over["diar"] = {"provider": a.diar_device}
+        s = load_settings(**over)
+        log = out / f"gate2-{stamp}-clip.jsonl"
+        ev, info = gates.run_engine_on_file(s, a.clip, str(log), a.speed, a.start, a.duration, a.show)
+        clip = gates.score_clip(ev, a.rttm, a.start)
+        sil_words = None
+        if a.silence:
+            slog = out / f"gate2-{stamp}-silence.jsonl"
+            sev, sinfo = gates.run_engine_on_file(s, a.silence, str(slog), 0.0, None, None)
+            sil = M.final_words(sev)
+            sil_words = len(sil)
+            info["silence_words"] = [w.w for w in sil][:50]
+        report = {"gate": 2, "clip": clip, "run": info, "silence_words": sil_words,
+                  "settings": json.loads(s.model_dump_json())}
+        M.dump(report, out / f"gate2-{stamp}.json")
+        ok = table("Gate 2 — captions with speakers", gates.gate2_verdict(clip, sil_words, info))
+        print(f"report: {out / f'gate2-{stamp}.json'}  log: {log}")
+        raise SystemExit(0 if ok else 1)
+
+    if a.cmd == "score":
+        ev = M.load_events(a.log)
+        clip = gates.score_clip(ev, a.rttm, a.start)
+        print(json.dumps(clip, indent=2, default=str))
+
+
+if __name__ == "__main__":
+    main()

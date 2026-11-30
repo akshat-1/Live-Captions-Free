@@ -1,0 +1,378 @@
+"""The fusion state machine: ASR words + diarizer frames -> Tentative / Commit / Relabel events.
+
+Per stream:
+1. ASR words that became stable wait in `pending` until the diarizer has covered them
+   (word end + wait_after_word), or until max_wait passes (then: best guess, marked `guessed`).
+2. Each ready word gets a speaker from the SpeakerTimeline (time-weighted overlap).
+3. Anti-flicker: inside a continuous run of speech, a switch to another speaker is only accepted
+   once the new speaker has held for `hysteresis` seconds; shorter blips are folded back.
+4. Words are appended to the current caption line (segment). A line ends on an accepted speaker
+   change, a pause > segment_gap, or when it gets too long. Every change to a line is published
+   as a Commit "upsert" (same seg_id, more words); committed words never change text.
+5. Lines committed with guessed speakers are re-checked once the diarizer catches up; if the
+   majority speaker differs, a Relabel event is sent.
+6. The local microphone stream skips 1-5: its words are committed immediately as the user.
+
+"now" in this module is *audio time* (session seconds of the newest processed audio), so the same
+logic works for live feeds and faster-than-real-time replays.
+"""
+from __future__ import annotations
+
+import itertools
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Callable
+
+from lcf.config import FusionCfg
+from lcf.events import Commit, Relabel, Tentative, Word
+from lcf.fusion.aligner import SpeakerTimeline, WordSpeaker, speaker_label
+from lcf.interfaces import AsrUpdate, AsrWord, DiarFrames
+
+MAX_SEGMENT_S = 10.0          # break long monologues into readable lines (at punctuation if possible)
+CAND_MIN_CONF = 0.7           # short end-of-run switches are accepted only if this confident...
+CAND_MIN_S = 0.2              # ...and at least this long
+
+
+@dataclass
+class _Utt:
+    words: list[AsrWord] = field(default_factory=list)
+    n_queued: int = 0           # words handed to `pending`
+    n_committed: int = 0        # words placed in a caption line
+    final: bool = False
+    last_tentative: str | None = None
+
+
+@dataclass
+class _PWord:
+    w: AsrWord
+    utt_id: str
+
+
+@dataclass
+class _Placed:
+    pw: _PWord
+    spk: str
+    conf: float
+    guessed: bool
+    overlap: bool = False
+
+
+@dataclass
+class _Segment:
+    seg_id: str
+    speaker: str
+    words: list[_Placed] = field(default_factory=list)
+    n_emitted: int = 0
+    speaker_emitted: str | None = None
+    closed: bool = False
+
+    @property
+    def t0(self) -> float:
+        return self.words[0].pw.w.t0
+
+    @property
+    def t1(self) -> float:
+        return self.words[-1].pw.w.t1
+
+
+@dataclass
+class _Cand:
+    speaker: str
+    items: list[_Placed] = field(default_factory=list)
+
+    @property
+    def duration(self) -> float:
+        return self.items[-1].pw.w.t1 - self.items[0].pw.w.t0
+
+    @property
+    def mean_conf(self) -> float:
+        return sum(p.conf for p in self.items) / len(self.items)
+
+
+class FusionStream:
+    def __init__(self, stream_id: str, local: bool, cfg: FusionCfg, max_speakers: int,
+                 emit: Callable[[object], None], seg_counter: itertools.count) -> None:
+        self.stream_id = stream_id
+        self.local = local
+        self.cfg = cfg
+        self.emit = emit
+        self._segc = seg_counter
+        self.timeline = None if local else SpeakerTimeline(max_speakers)
+        self.utts: dict[str, _Utt] = {}
+        self.pending: deque[_PWord] = deque()
+        self.cur: _Segment | None = None
+        self.cand: _Cand | None = None
+        self.recent: deque[_Segment] = deque()
+        self.last_t1: float | None = None
+        self.now = 0.0
+        # stats
+        self.n_words_committed = 0
+        self.n_guessed = 0
+        self.n_relabels = 0
+        self.n_flicker_suppressed = 0
+
+    # ---- inputs ---------------------------------------------------------------------------
+    def on_asr(self, utt_id: str, upd: AsrUpdate, now: float) -> None:
+        self.now = max(self.now, now)
+        u = self.utts.setdefault(utt_id, _Utt())
+        # committed text never changes: keep already-queued words, take the rest from the update
+        u.words = u.words[:u.n_queued] + upd.words[u.n_queued:]
+        n_stable = len(u.words) if upd.final else min(upd.n_stable, len(u.words))
+        for w in u.words[u.n_queued:n_stable]:
+            self.pending.append(_PWord(w, utt_id))
+        u.n_queued = max(u.n_queued, n_stable)
+        u.final = u.final or upd.final
+        self.tick(now)
+
+    def on_diar(self, frames: DiarFrames) -> None:
+        if self.timeline is not None:
+            self.timeline.add(frames)
+
+    # ---- core -----------------------------------------------------------------------------
+    def tick(self, now: float) -> None:
+        self.now = max(self.now, now)
+        wait = self.cfg.wait_after_word_ms / 1000
+        max_wait = self.cfg.max_wait_ms / 1000
+        while self.pending:
+            pw = self.pending[0]
+            if self.local:
+                self._place(pw, None, 1.0, guessed=False)
+            else:
+                covered = self.timeline.covered_until
+                if covered >= pw.w.t1 + wait or (covered >= pw.w.t1 and self._utt_done(pw.utt_id)):
+                    ws = self.timeline.word_speaker(pw.w.t0, pw.w.t1)
+                    self._place(pw, ws.speaker, ws.conf, guessed=False, overlap=ws.overlap)
+                elif self.now - pw.w.t1 >= max_wait:
+                    ws = self.timeline.word_speaker(pw.w.t0, pw.w.t1)
+                    self._place(pw, ws.speaker, ws.conf * 0.5, guessed=True, overlap=ws.overlap)
+                else:
+                    break
+            self.pending.popleft()
+        if self.cand is not None:
+            last = self.cand.items[-1].pw
+            if self.now - self.cand.items[0].pw.w.t1 >= max_wait or \
+                    (self._utt_done(last.utt_id) and not self.pending):
+                self._resolve_cand()
+        self._check_relabels()
+        self._publish()
+        self._tentatives()
+
+    def flush(self, now: float) -> None:
+        """End of stream: commit everything with whatever evidence exists."""
+        self.now = max(self.now, now) + 1e6
+        self.tick(self.now)
+        if self.cand is not None:
+            self._resolve_cand()
+        self._close_cur()
+        self._publish()
+        self._tentatives()
+
+    # ---- placement + anti-flicker ---------------------------------------------------------
+    def _label(self, idx: int | None) -> str | None:
+        if self.local:
+            return self.cfg.local_speaker_name
+        return None if idx is None else speaker_label(idx)
+
+    def _place(self, pw: _PWord, spk_idx: int | None, conf: float, guessed: bool,
+               overlap: bool = False) -> None:
+        spk = self._label(spk_idx)
+        if spk is None:   # diarizer saw nobody: inherit the running speaker
+            spk = (self.cand.speaker if self.cand else None) or (self.cur.speaker if self.cur else None) \
+                or speaker_label(None)
+            conf = min(conf, 0.3)
+        if guessed:
+            self.n_guessed += 1
+        item = _Placed(pw, spk, conf, guessed, overlap)
+        gap = pw.w.t0 - self.last_t1 if self.last_t1 is not None else float("inf")
+        self.last_t1 = max(self.last_t1 or pw.w.t1, pw.w.t1)
+        seg_gap = self.cfg.segment_gap_ms / 1000
+
+        if self.cur is None or gap > seg_gap:
+            if self.cand is not None:
+                self._resolve_cand()
+            self._close_cur()
+            self._open(spk, [item])
+            return
+        if spk == self.cur.speaker:
+            if self.cand is not None:          # a blip: fold it back into the current speaker
+                self.n_flicker_suppressed += 1
+                self._append(self.cand.items, relabel_to=self.cur.speaker)
+                self.cand = None
+            self._append([item])
+            self._maybe_split_long()
+            return
+        # a different speaker
+        if self.cand is not None and self.cand.speaker != spk:
+            self.n_flicker_suppressed += 1
+            self._append(self.cand.items, relabel_to=self.cur.speaker)
+            self.cand = None
+        if self.cand is None:
+            self.cand = _Cand(spk)
+        self.cand.items.append(item)
+        if self.cand.duration >= self.cfg.hysteresis_ms / 1000:
+            self._switch_to_cand()
+
+    def _resolve_cand(self) -> None:
+        c = self.cand
+        if c is None:
+            return
+        if c.duration >= self.cfg.hysteresis_ms / 1000 or \
+                (c.duration >= CAND_MIN_S and c.mean_conf >= CAND_MIN_CONF) or self.cur is None:
+            self._switch_to_cand()
+        else:
+            self.n_flicker_suppressed += 1
+            self._append(c.items, relabel_to=self.cur.speaker)
+            self.cand = None
+
+    def _switch_to_cand(self) -> None:
+        c = self.cand
+        assert c is not None
+        self.cand = None
+        self._close_cur()
+        self._open(c.speaker, c.items)
+
+    def _open(self, spk: str, items: list[_Placed]) -> None:
+        self.cur = _Segment(seg_id=f"{self.stream_id}-{next(self._segc)}", speaker=spk)
+        self._append(items)
+
+    def _append(self, items: list[_Placed], relabel_to: str | None = None) -> None:
+        assert self.cur is not None
+        for it in items:
+            if relabel_to is not None:
+                it.spk = relabel_to
+            self.cur.words.append(it)
+            u = self.utts.get(it.pw.utt_id)
+            if u is not None:
+                u.n_committed += 1
+            self.n_words_committed += 1
+
+    def _maybe_split_long(self) -> None:
+        cur = self.cur
+        if cur is None or len(cur.words) < 2:
+            return
+        dur = cur.t1 - cur.t0
+        at_punct = cur.words[-1].pw.w.w[-1:] in ".?!,;:"
+        if dur > MAX_SEGMENT_S and (at_punct or dur > 1.5 * MAX_SEGMENT_S):
+            spk = cur.speaker
+            self._close_cur()
+            self.cur = _Segment(seg_id=f"{self.stream_id}-{next(self._segc)}", speaker=spk)
+
+    def _close_cur(self) -> None:
+        if self.cur is None:
+            return
+        if self.cur.words:
+            self._emit_commit(self.cur)
+            self.cur.closed = True
+            self.recent.append(self.cur)
+        self.cur = None
+        horizon = self.now - self.cfg.relabel_window_s
+        while self.recent and self.recent[0].t1 < horizon:
+            self.recent.popleft()
+
+    # ---- relabel ------------------------------------------------------------------------
+    def _check_relabels(self) -> None:
+        if self.local or self.timeline is None:
+            return
+        segs = list(self.recent) + ([self.cur] if self.cur and self.cur.words else [])
+        for seg in segs:
+            todo = [p for p in seg.words if p.guessed and self.timeline.covered_until >= p.pw.w.t1]
+            if not todo:
+                continue
+            for p in todo:
+                ws: WordSpeaker = self.timeline.word_speaker(p.pw.w.t0, p.pw.w.t1)
+                p.guessed = False
+                if ws.speaker is not None:
+                    p.spk, p.conf = speaker_label(ws.speaker), ws.conf
+            if any(p.guessed for p in seg.words):
+                continue
+            weight: dict[str, float] = {}
+            for p in seg.words:
+                weight[p.spk] = weight.get(p.spk, 0.0) + (p.pw.w.t1 - p.pw.w.t0) * max(p.conf, 0.05)
+            majority = max(weight, key=weight.get)
+            if majority != seg.speaker and weight[majority] > 0.6 * sum(weight.values()):
+                old = seg.speaker
+                seg.speaker = majority
+                for p in seg.words:
+                    p.spk = majority
+                self.n_relabels += 1
+                if seg.speaker_emitted is not None:
+                    seg.speaker_emitted = majority
+                    self.emit(Relabel(seg_ids=[seg.seg_id], old_speaker=old, new_speaker=majority))
+
+    # ---- output -------------------------------------------------------------------------
+    def _emit_commit(self, seg: _Segment) -> None:
+        if len(seg.words) == seg.n_emitted and seg.speaker_emitted == seg.speaker:
+            return
+        seg.n_emitted = len(seg.words)
+        seg.speaker_emitted = seg.speaker
+        confs = [p.conf for p in seg.words]
+        self.emit(Commit(
+            stream_id=self.stream_id, seg_id=seg.seg_id, speaker=seg.speaker,
+            speaker_conf=round(sum(confs) / len(confs), 3),
+            text=" ".join(p.pw.w.w for p in seg.words),
+            words=[Word(w=p.pw.w.w, t0=round(p.pw.w.t0, 3), t1=round(p.pw.w.t1, 3), speaker=seg.speaker)
+                   for p in seg.words],
+            t0=round(seg.t0, 3), t1=round(seg.t1, 3), utt_id=seg.words[-1].pw.utt_id,
+        ))
+
+    def _publish(self) -> None:
+        if self.cur is not None and self.cur.words:
+            self._emit_commit(self.cur)
+
+    def _tentatives(self) -> None:
+        done = []
+        for utt_id, u in self.utts.items():
+            text = " ".join(w.w for w in u.words[u.n_committed:])
+            if text != u.last_tentative and not (u.last_tentative is None and not text):
+                u.last_tentative = text
+                tail = u.words[u.n_committed:]
+                self.emit(Tentative(stream_id=self.stream_id, utt_id=utt_id, text=text,
+                                    words=[Word(w=w.w, t0=round(w.t0, 3), t1=round(w.t1, 3)) for w in tail]))
+            if u.final and u.n_committed >= len(u.words):
+                done.append(utt_id)
+        for k in done:
+            del self.utts[k]
+
+    def _utt_done(self, utt_id: str) -> bool:
+        u = self.utts.get(utt_id)
+        return u is None or u.final
+
+
+class Fusion:
+    """Routes per-stream inputs and stamps every outgoing event with seq + t_emit."""
+
+    def __init__(self, cfg: FusionCfg, max_speakers: int, sink: Callable[[object], None],
+                 clock: Callable[[], float]) -> None:
+        self.cfg = cfg
+        self.max_speakers = max_speakers
+        self.sink = sink
+        self.clock = clock
+        self.streams: dict[str, FusionStream] = {}
+        self._seq = itertools.count(1)
+        self._segc = itertools.count(1)
+
+    def _emit(self, ev) -> None:
+        ev.seq = next(self._seq)
+        ev.t_emit = round(self.clock(), 4)
+        self.sink(ev)
+
+    def stream(self, stream_id: str, local: bool = False) -> FusionStream:
+        s = self.streams.get(stream_id)
+        if s is None:
+            s = self.streams[stream_id] = FusionStream(stream_id, local, self.cfg, self.max_speakers,
+                                                       self._emit, self._segc)
+        return s
+
+    def on_asr(self, stream_id: str, utt_id: str, upd: AsrUpdate, now: float, local: bool = False) -> None:
+        self.stream(stream_id, local).on_asr(utt_id, upd, now)
+
+    def on_diar(self, stream_id: str, frames: DiarFrames) -> None:
+        self.stream(stream_id).on_diar(frames)
+
+    def tick(self, stream_id: str, now: float) -> None:
+        if stream_id in self.streams:
+            self.streams[stream_id].tick(now)
+
+    def flush(self, now: float) -> None:
+        for s in self.streams.values():
+            s.flush(now)

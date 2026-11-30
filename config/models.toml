@@ -1,0 +1,18 @@
+# Which speech-to-text model serves which language. Adding a language = add an entry here
+# (and, if it needs a new kind of model, one adapter class in lcf/asr/).
+
+[asr.en]
+engine = "sherpa_transducer"
+display_name = "NVIDIA Nemotron Speech Streaming EN 0.6B (160 ms chunks)"
+model_type = "nemo_transducer"
+# provider -> folder inside runtime.models_dir; files are encoder.onnx/decoder.onnx/joiner.onnx/tokens.txt
+dirs = { cuda = "nemotron-160ms-fp16", cpu = "nemotron-160ms-int8" }
+file_suffix = { cuda = ".onnx", cpu = ".int8.onnx" }
+languages = ["en"]
+
+[diar.sortformer]
+engine = "sortformer_v2"
+file = "sortformer/diar_streaming_sortformer_4spk-v2.1.onnx"
+
+[vad.silero]
+file = "silero/silero_vad.onnx"

@@ -1,0 +1,13 @@
+.venv*/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+logs/
+reports/
+testdata/*.wav
+testdata/*.mp3
+testdata/*.flac
+testdata/*.mp4
+!testdata/README.md
+scratch/

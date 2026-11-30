@@ -1,0 +1,115 @@
+"""Typed settings loaded from config/default.toml (+ optional user override file)."""
+from __future__ import annotations
+
+import tomllib
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_CONFIG = REPO_ROOT / "config" / "default.toml"
+MODELS_CONFIG = REPO_ROOT / "config" / "models.toml"
+
+
+class RuntimeCfg(BaseModel):
+    language: str = "en"
+    models_dir: str = "~/.cache/lcf/models"
+    cuda_lib_dirs: list[str] = Field(default_factory=list)
+    vram_limit_mb: int = 4200
+
+    @property
+    def models_path(self) -> Path:
+        return Path(self.models_dir).expanduser()
+
+
+class AudioCfg(BaseModel):
+    sample_rate: int = 16000
+    block_ms: int = 20
+    ring_seconds: float = 30
+    max_drift_ms: float = 20
+    drift_window_s: float = 5
+
+
+class VadCfg(BaseModel):
+    threshold_on: float = 0.5
+    threshold_off: float = 0.35
+    preroll_ms: int = 200
+    hangover_ms: int = 300
+    min_speech_ms: int = 120
+
+
+class AsrCfg(BaseModel):
+    chunk_ms: int = 160
+    tail_pad_ms: int = 480
+    max_utterance_s: float = 25
+    provider: str = "cuda"
+    num_threads: int = 2
+
+
+class DiarCfg(BaseModel):
+    enabled: bool = True
+    provider: str = "cuda"
+    chunk_len: int = 6
+    right_context: int = 7
+    fifo_len: int = 188
+    spkcache_len: int = 188
+    spkcache_update_period: int = 144
+    max_speakers: int = 4
+    speech_threshold: float = 0.5
+
+
+class FusionCfg(BaseModel):
+    wait_after_word_ms: int = 300
+    max_wait_ms: int = 1500
+    hysteresis_ms: int = 400
+    segment_gap_ms: int = 700
+    relabel_window_s: float = 5
+    local_speaker_name: str = "You"
+
+
+class OutputCfg(BaseModel):
+    log_dir: str = "logs"
+    console: bool = True
+
+
+class Settings(BaseModel):
+    runtime: RuntimeCfg = Field(default_factory=RuntimeCfg)
+    audio: AudioCfg = Field(default_factory=AudioCfg)
+    vad: VadCfg = Field(default_factory=VadCfg)
+    asr: AsrCfg = Field(default_factory=AsrCfg)
+    diar: DiarCfg = Field(default_factory=DiarCfg)
+    fusion: FusionCfg = Field(default_factory=FusionCfg)
+    output: OutputCfg = Field(default_factory=OutputCfg)
+    models: dict[str, Any] = Field(default_factory=dict)
+
+    def asr_model_entry(self) -> dict[str, Any]:
+        lang = self.runtime.language
+        entries = self.models.get("asr", {})
+        if lang not in entries:
+            raise KeyError(f"no ASR model configured for language {lang!r}; known: {sorted(entries)}")
+        return entries[lang]
+
+
+def _deep_merge(base: dict, override: dict) -> dict:
+    out = dict(base)
+    for k, v in override.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _deep_merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+def load_settings(override_path: str | Path | None = None, **overrides: Any) -> Settings:
+    """Load defaults, then an optional override TOML, then keyword overrides like asr={"provider": "cpu"}."""
+    data: dict[str, Any] = {}
+    if DEFAULT_CONFIG.exists():
+        data = tomllib.loads(DEFAULT_CONFIG.read_text())
+    if override_path:
+        data = _deep_merge(data, tomllib.loads(Path(override_path).read_text()))
+    if overrides:
+        data = _deep_merge(data, overrides)
+    if MODELS_CONFIG.exists():
+        data["models"] = tomllib.loads(MODELS_CONFIG.read_text())
+    return Settings.model_validate(data)

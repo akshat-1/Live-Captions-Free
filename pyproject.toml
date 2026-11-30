@@ -1,0 +1,38 @@
+[project]
+name = "lcf"
+version = "0.1.0"
+description = "Live-Captions-Free: local, real-time, multi-speaker captioning engine"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "numpy>=1.26",
+    # GPU build of sherpa-onnx (Nemotron streaming ASR). Install with:
+    #   uv pip install "sherpa-onnx==2.0.3+cuda13.cudnn9.onnxruntime1.28.2" -f https://k2-fsa.github.io/sherpa/onnx/cuda.html
+    "sherpa-onnx>=2.0.3",
+    "onnxruntime-gpu>=1.32",   # Sortformer diarizer (GPU) + Silero VAD (CPU)
+    "pydantic>=2.7",
+    "rich>=13",
+    "soundfile>=0.12",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "onnx>=1.16", "onnxconverter-common>=1.14"]
+
+[project.scripts]
+lcf-capture = "lcf.cli.capture:main"
+lcf-engine = "lcf.cli.engine:main"
+lcf-bench = "lcf.cli.bench:main"
+lcf-models = "lcf.cli.models:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["lcf*"]
+
+[tool.setuptools.package-data]
+lcf = ["py.typed"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
