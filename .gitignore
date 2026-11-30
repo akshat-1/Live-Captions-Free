@@ -11,3 +11,7 @@ testdata/*.flac
 testdata/*.mp4
 !testdata/README.md
 scratch/
+
+# personal cluster notes (contain login details)
+CLUSTER_GUIDE.md
+drain_job.cmd

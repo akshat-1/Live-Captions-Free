@@ -66,6 +66,7 @@ def main(argv: list[str] | None = None) -> None:
     sc.add_argument("--start", type=float)
 
     for sp in (g1, g2, sc):
+        sp.add_argument("--config", help="TOML overriding config/default.toml")
         sp.add_argument("--out", default="reports")
         sp.add_argument("-v", "--verbose", action="store_true")
     a = p.parse_args(argv)
@@ -81,7 +82,7 @@ def main(argv: list[str] | None = None) -> None:
     if a.cmd == "ingest":
         from lcf.sources.pipewire_app import MicSource, PipeWireAppSource
         from lcf.sources.replay import FileReplaySource
-        s = load_settings()
+        s = load_settings(a.config)
         srcs = []
         if a.file:
             srcs.append(FileReplaySource(a.file, speed=1.0))
@@ -113,7 +114,7 @@ def main(argv: list[str] | None = None) -> None:
             over["asr"] = {"provider": a.asr_device}
         if a.diar_device:
             over["diar"] = {"provider": a.diar_device}
-        s = load_settings(**over)
+        s = load_settings(a.config, **over)
         log = out / f"gate2-{stamp}-clip.jsonl"
         ev, info = gates.run_engine_on_file(s, a.clip, str(log), a.speed, a.start, a.duration, a.show)
         clip = gates.score_clip(ev, a.rttm, a.start)

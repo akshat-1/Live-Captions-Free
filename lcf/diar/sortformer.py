@@ -345,4 +345,5 @@ def build_from_settings(settings) -> StreamingSortformer:
     return StreamingSortformer(str(path), provider=d.provider, chunk_len=d.chunk_len,
                                right_context=d.right_context, fifo_len=d.fifo_len,
                                spkcache_len=d.spkcache_len,
-                               spkcache_update_period=d.spkcache_update_period)
+                               spkcache_update_period=d.spkcache_update_period,
+                               num_threads=d.num_threads)

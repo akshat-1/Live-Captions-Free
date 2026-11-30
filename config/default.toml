@@ -43,6 +43,7 @@ fifo_len = 188
 spkcache_len = 188
 spkcache_update_period = 144
 max_speakers = 4
+num_threads = 2                 # CPU threads for the diarizer (CPU mode / host-side ops)
 speech_threshold = 0.5          # per-speaker probability that counts as "talking"
 
 [fusion]

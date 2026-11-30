@@ -10,9 +10,10 @@ from lcf.events import to_json
 class JsonlSink:
     def __init__(self, path: str | Path | None = None, log_dir: str = "logs") -> None:
         if path is None:
-            Path(log_dir).mkdir(parents=True, exist_ok=True)
-            path = Path(log_dir) / time.strftime("session-%Y%m%d-%H%M%S.jsonl")
-        self.path = Path(path)
+            d = Path(log_dir).expanduser()
+            d.mkdir(parents=True, exist_ok=True)
+            path = d / time.strftime("session-%Y%m%d-%H%M%S.jsonl")
+        self.path = Path(path).expanduser()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._f = self.path.open("w", buffering=1)
 

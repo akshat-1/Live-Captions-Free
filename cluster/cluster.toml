@@ -1,0 +1,15 @@
+# Settings for CPU-only runs on the AQUA cluster (RHEL 7, no GPU in small20 jobs).
+[runtime]
+models_dir = "~/scratch/lcf_models"
+cuda_lib_dirs = []
+
+[asr]
+provider = "cpu"
+num_threads = 4
+
+[diar]
+provider = "cpu"
+num_threads = 4
+
+[output]
+log_dir = "~/scratch/lcf_runs/logs"

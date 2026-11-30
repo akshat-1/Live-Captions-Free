@@ -1,6 +1,7 @@
 """Typed settings loaded from config/default.toml (+ optional user override file)."""
 from __future__ import annotations
 
+import os
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -56,6 +57,7 @@ class DiarCfg(BaseModel):
     spkcache_len: int = 188
     spkcache_update_period: int = 144
     max_speakers: int = 4
+    num_threads: int = 2
     speech_threshold: float = 0.5
 
 
@@ -102,8 +104,10 @@ def _deep_merge(base: dict, override: dict) -> dict:
 
 
 def load_settings(override_path: str | Path | None = None, **overrides: Any) -> Settings:
-    """Load defaults, then an optional override TOML, then keyword overrides like asr={"provider": "cpu"}."""
+    """Load defaults, then an override TOML (argument, else $LCF_CONFIG), then keyword overrides
+    like asr={"provider": "cpu"}."""
     data: dict[str, Any] = {}
+    override_path = override_path or os.environ.get("LCF_CONFIG") or None
     if DEFAULT_CONFIG.exists():
         data = tomllib.loads(DEFAULT_CONFIG.read_text())
     if override_path:
