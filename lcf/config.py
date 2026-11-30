@@ -33,8 +33,8 @@ class AudioCfg(BaseModel):
 
 
 class VadCfg(BaseModel):
-    threshold_on: float = 0.5
-    threshold_off: float = 0.35
+    threshold_on: float = 0.30
+    threshold_off: float = 0.20
     preroll_ms: int = 200
     hangover_ms: int = 300
     min_speech_ms: int = 120

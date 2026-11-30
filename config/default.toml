@@ -20,8 +20,9 @@ max_drift_ms = 20               # re-anchor a stream's timeline when its clock d
 drift_window_s = 5              # how much history is used to estimate drift
 
 [vad]
-threshold_on = 0.5              # speech starts when probability >= this
-threshold_off = 0.35            # ...and may end when it falls below this
+threshold_on = 0.30             # speech starts when probability >= this (0.5 missed quiet turn starts:
+                                # marker p95 0.85 s -> 0.46 s; see docs/results.md)
+threshold_off = 0.20            # ...and may end when it falls below this
 preroll_ms = 200                # audio kept from before speech start (protects first syllable)
 hangover_ms = 300               # how long speech must be absent before the gate closes
 min_speech_ms = 120             # ignore blips shorter than this
