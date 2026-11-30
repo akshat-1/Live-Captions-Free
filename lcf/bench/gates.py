@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from lcf.bench import metrics as M
+from lcf.events import Status
 from lcf.clock import SessionClock, StreamTimeline
 from lcf.engine import rss_mb
 from lcf.ringbuf import RingBuffer
@@ -270,7 +271,10 @@ def score_clip(events: list, rttm: str, start: float | None) -> dict:
     else:
         turns_in = turns
     st = M.status_summary(events)
-    return {"words": len(words), "attribution": M.attribution(words, turns, to_file),
+    last = [e.detail for e in events if isinstance(e, Status) and "guessed" in e.detail]
+    guessed = int(last[-1]["guessed"]) if last else 0
+    return {"words": len(words), "guessed_words": guessed,
+            "guessed_share": round(guessed / max(len(words), 1), 4), "attribution": M.attribution(words, turns, to_file),
             "ttft_s": M.ttft(events, [t for t in turns_in if t.t0 >= off + 1.0], to_sess),
             "commit_latency_s": M.commit_latency(words), **st}
 

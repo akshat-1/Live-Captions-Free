@@ -8,9 +8,9 @@
 #PBS -l select=1:ncpus=16:mem=32gb
 set -euo pipefail
 ROOT="$HOME/scratch"; ENV="$ROOT/lcf_env"; REPO="$ROOT/lcf/Live-Captions-Free"; DATA="$ROOT/lcf_data"
-export LCF_CONFIG="$REPO/cluster/cluster_rt.toml"
+export LCF_CONFIG="$REPO/cluster/${RT_CONFIG:-cluster_rt.toml}"
 export PATH="$ENV/bin:$PATH"
 cd "$REPO"
 echo "[lcf] $(hostname) $(nproc) cpus, $(grep -m1 'model name' /proc/cpuinfo)"
 lcf-bench asr-diar --clip "$DATA/ES2004a.wav" --rttm "$DATA/ES2004a.rttm" --start 240 --duration 300 \
-  --silence "$DATA/silence_music.wav" --out "$ROOT/lcf_runs/rt" || true
+  --silence "$DATA/silence_music.wav" --out "$ROOT/lcf_runs/rt${RT_TAG:-}" || true

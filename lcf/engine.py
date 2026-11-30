@@ -147,6 +147,8 @@ class Engine:
         max_spk = max([getattr(st.diar, "max_speakers", 4) for st in self.streams.values()
                        if st.diar is not None] or [settings.diar.max_speakers])
         self.fusion = Fusion(settings.fusion, max_spk, self._to_sinks, self.clock.seconds)
+        for sid, st in self.streams.items():   # register streams up front with their timing mode
+            self.fusion.stream(sid, local=st.local, allow_guess=st.source.realtime)
 
     # ---- capture callbacks (source threads) ------------------------------------------------
     def _on_block(self, st: StreamState, b: AudioBlock) -> None:

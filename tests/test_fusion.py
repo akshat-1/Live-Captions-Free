@@ -140,3 +140,48 @@ def test_committed_text_never_changes_and_seq_increases():
     seqs = [e.seq for e in out]
     assert seqs == sorted(seqs) and len(set(seqs)) == len(seqs)
     assert [e for e in out if isinstance(e, Tentative)][-1].text == ""   # tentative cleared at the end
+
+
+def test_replay_mode_waits_for_a_slow_diarizer_instead_of_guessing():
+    # regression: in max-speed replays the ASR raced ahead of a CPU diarizer, so almost every word
+    # was "guessed" with the running speaker and accuracy collapsed (cluster run, 2026-11-30)
+    out = []
+    f = Fusion(FusionCfg(), 4, out.append, clock=lambda: 0.0)
+    f.stream("r", allow_guess=False)
+    f.on_asr("r", "u1", AsrUpdate(words([("a", 0.1, 0.5), ("b", 0.6, 1.0)]), 2, final=True), now=1.1)
+    f.on_asr("r", "u2", AsrUpdate(words([("c", 2.1, 2.5), ("d", 2.6, 3.0)]), 2, final=True), now=3.1)
+    f.tick("r", 60.0)                                   # ASR is a minute ahead; diarizer silent
+    assert not any(isinstance(e, Commit) for e in out)
+    f.on_diar("r", frames([(0, 1.2, 0), (2.0, 3.2, 1)], 4.0))
+    f.tick("r", 60.0)
+    assert final_lines(out) == [("SPEAKER_01", "a b"), ("SPEAKER_02", "c d")]
+    assert f.streams["r"].n_guessed == 0
+
+
+def test_flush_still_commits_in_replay_mode_without_diarization():
+    out = []
+    f = Fusion(FusionCfg(), 4, out.append, clock=lambda: 0.0)
+    f.stream("r", allow_guess=False)
+    f.on_asr("r", "u1", AsrUpdate(words([("x", 0.1, 0.5)]), 1, final=True), now=1.0)
+    f.flush(1.0)
+    assert [t for _, t in final_lines(out)] == ["x"]
+
+
+def test_guessed_line_is_relabelled_long_after_the_5s_window():
+    # live mode: diarizer stalls for ~20 s; guessed lines must still be corrected when it recovers
+    cfg = FusionCfg(max_wait_ms=500)
+    f, out = make(cfg)
+    f.on_diar("r", frames([(0, 1.0, 0)], 1.0))
+    f.on_asr("r", "u1", AsrUpdate(words([("hi", 0.1, 0.5)]), 1, final=True), now=0.6)
+    f.tick("r", 1.2)
+    f.on_asr("r", "u2", AsrUpdate(words([("late", 3.0, 3.4)]), 1, final=True), now=3.5)
+    f.tick("r", 4.5)                                   # guessed as SPEAKER_01 (running speaker)
+    for k in range(10):                                # 20 s of further (guessed) speech
+        t = 6.0 + 2 * k
+        f.on_asr("r", f"u{3 + k}", AsrUpdate(words([("w", t, t + 0.3)]), 1, final=True), now=t + 0.4)
+        f.tick("r", t + 1.5)
+    assert f.streams["r"].n_guessed >= 10
+    f.on_diar("r", frames([(3.0, 3.6, 2)], 26.0, t0=1.0))   # diarizer finally covers 1..26 s
+    f.tick("r", 26.5)
+    rel = [e for e in out if isinstance(e, Relabel)]
+    assert any(r.new_speaker == "SPEAKER_03" for r in rel)

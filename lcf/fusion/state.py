@@ -29,6 +29,8 @@ from lcf.fusion.aligner import SpeakerTimeline, WordSpeaker, speaker_label
 from lcf.interfaces import AsrUpdate, AsrWord, DiarFrames
 
 MAX_SEGMENT_S = 10.0          # break long monologues into readable lines (at punctuation if possible)
+GUESS_RECHECK_S = 60.0        # lines with guessed speakers stay correctable this long (audio time)
+MAX_RECENT_SEGMENTS = 400
 CAND_MIN_CONF = 0.7           # short end-of-run switches are accepted only if this confident...
 CAND_MIN_S = 0.2              # ...and at least this long
 
@@ -91,9 +93,13 @@ class _Cand:
 
 class FusionStream:
     def __init__(self, stream_id: str, local: bool, cfg: FusionCfg, max_speakers: int,
-                 emit: Callable[[object], None], seg_counter: itertools.count) -> None:
+                 emit: Callable[[object], None], seg_counter: itertools.count,
+                 allow_guess: bool = True) -> None:
         self.stream_id = stream_id
         self.local = local
+        # live feeds can't wait forever for a slow diarizer, so after max_wait they guess (and fix
+        # it later with Relabel). Faster-than-real-time replays wait instead: nothing is "late" there.
+        self.allow_guess = allow_guess
         self.cfg = cfg
         self.emit = emit
         self._segc = seg_counter
@@ -129,10 +135,17 @@ class FusionStream:
             self.timeline.add(frames)
 
     # ---- core -----------------------------------------------------------------------------
+    def _ref_now(self) -> float:
+        """Clock for timeouts: ASR audio time when live; the diarizer's progress otherwise."""
+        if self.allow_guess or self.timeline is None:
+            return self.now
+        return min(self.now, self.timeline.covered_until + self.cfg.max_wait_ms / 1000)
+
     def tick(self, now: float) -> None:
         self.now = max(self.now, now)
         wait = self.cfg.wait_after_word_ms / 1000
         max_wait = self.cfg.max_wait_ms / 1000
+        ref_now = self._ref_now()
         while self.pending:
             pw = self.pending[0]
             if self.local:
@@ -142,7 +155,7 @@ class FusionStream:
                 if covered >= pw.w.t1 + wait or (covered >= pw.w.t1 and self._utt_done(pw.utt_id)):
                     ws = self.timeline.word_speaker(pw.w.t0, pw.w.t1)
                     self._place(pw, ws.speaker, ws.conf, guessed=False, overlap=ws.overlap)
-                elif self.now - pw.w.t1 >= max_wait:
+                elif self.allow_guess and self.now - pw.w.t1 >= max_wait:
                     ws = self.timeline.word_speaker(pw.w.t0, pw.w.t1)
                     self._place(pw, ws.speaker, ws.conf * 0.5, guessed=True, overlap=ws.overlap)
                 else:
@@ -150,7 +163,7 @@ class FusionStream:
             self.pending.popleft()
         if self.cand is not None:
             last = self.cand.items[-1].pw
-            if self.now - self.cand.items[0].pw.w.t1 >= max_wait or \
+            if ref_now - self.cand.items[0].pw.w.t1 >= max_wait or \
                     (self._utt_done(last.utt_id) and not self.pending):
                 self._resolve_cand()
         self._check_relabels()
@@ -159,6 +172,7 @@ class FusionStream:
 
     def flush(self, now: float) -> None:
         """End of stream: commit everything with whatever evidence exists."""
+        self.allow_guess = True
         self.now = max(self.now, now) + 1e6
         self.tick(self.now)
         if self.cand is not None:
@@ -265,9 +279,13 @@ class FusionStream:
             self.cur.closed = True
             self.recent.append(self.cur)
         self.cur = None
+        # finished lines stay correctable for relabel_window_s; lines that still contain guessed
+        # speakers stay until the diarizer has caught up with them (bounded in time and count)
         horizon = self.now - self.cfg.relabel_window_s
-        while self.recent and self.recent[0].t1 < horizon:
-            self.recent.popleft()
+        guess_horizon = self.now - GUESS_RECHECK_S
+        keep = [sg for sg in self.recent
+                if sg.t1 >= horizon or (sg.t1 >= guess_horizon and any(p.guessed for p in sg.words))]
+        self.recent = deque(keep[-MAX_RECENT_SEGMENTS:])
 
     # ---- relabel ------------------------------------------------------------------------
     def _check_relabels(self) -> None:
@@ -356,11 +374,11 @@ class Fusion:
         ev.t_emit = round(self.clock(), 4)
         self.sink(ev)
 
-    def stream(self, stream_id: str, local: bool = False) -> FusionStream:
+    def stream(self, stream_id: str, local: bool = False, allow_guess: bool = True) -> FusionStream:
         s = self.streams.get(stream_id)
         if s is None:
             s = self.streams[stream_id] = FusionStream(stream_id, local, self.cfg, self.max_speakers,
-                                                       self._emit, self._segc)
+                                                       self._emit, self._segc, allow_guess)
         return s
 
     def on_asr(self, stream_id: str, utt_id: str, upd: AsrUpdate, now: float, local: bool = False) -> None:

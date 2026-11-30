@@ -16,3 +16,12 @@ file = "sortformer/diar_streaming_sortformer_4spk-v2.1.onnx"
 
 [vad.silero]
 file = "silero/silero_vad.onnx"
+
+# Lower-latency variant of the same model: 80 ms chunks (less look-ahead, more compute per second).
+[asr.en_80ms]
+engine = "sherpa_transducer"
+display_name = "NVIDIA Nemotron Speech Streaming EN 0.6B (80 ms chunks)"
+model_type = "nemo_transducer"
+dirs = { cpu = "nemotron-80ms-int8" }
+file_suffix = { cpu = ".int8.onnx" }
+languages = ["en"]

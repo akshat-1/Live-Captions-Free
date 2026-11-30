@@ -1,0 +1,17 @@
+# Real-time all-CPU run, 80 ms-chunk ASR: ASR 6 threads + diarizer 8 threads.
+[runtime]
+language = "en_80ms"
+models_dir = "~/scratch/lcf_models"
+cuda_lib_dirs = []
+
+[asr]
+chunk_ms = 80
+provider = "cpu"
+num_threads = 6
+
+[diar]
+provider = "cpu"
+num_threads = 8
+
+[output]
+log_dir = "~/scratch/lcf_runs/logs"
