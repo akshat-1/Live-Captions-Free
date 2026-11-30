@@ -11,9 +11,10 @@ ROOT="$HOME/scratch"
 ENV="$ROOT/lcf_env"
 REPO="$ROOT/lcf/Live-Captions-Free"
 DATA="$ROOT/lcf_data"
-OUT="$ROOT/lcf_runs"
+OUT="$ROOT/lcf_runs/eval"
 export LCF_CONFIG="$REPO/cluster/cluster.toml"
 export PATH="$ENV/bin:$PATH"
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 mkdir -p "$OUT"
 cd "$REPO"
 for m in ${MEETINGS//+/ }; do
