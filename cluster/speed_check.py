@@ -2,15 +2,19 @@
 import sys
 import time
 
+import subprocess
+
 import numpy as np
-import soundfile as sf
 
 from lcf.config import load_settings
 
 S = load_settings()
 wav = sys.argv[1]
 secs = 60
-a, sr = sf.read(wav, dtype="float32", frames=16000 * secs, start=16000 * 240)
+# decode with ffmpeg (the soundfile wheel for this old glibc has no bundled libsndfile)
+a = np.frombuffer(subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-ss", "240", "-t", str(secs),
+                                  "-i", wav, "-ac", "1", "-ar", "16000", "-f", "f32le", "-"],
+                                 capture_output=True, check=True).stdout, dtype="<f4").copy()
 from lcf.asr.sherpa_transducer import build_from_settings as build_asr  # noqa: E402
 from lcf.diar.sortformer import build_from_settings as build_diar  # noqa: E402
 

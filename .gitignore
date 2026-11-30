@@ -15,3 +15,4 @@ scratch/
 # personal cluster notes (contain login details)
 CLUSTER_GUIDE.md
 drain_job.cmd
+train_job_4gpu_rl.cmd
