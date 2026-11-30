@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run on the LOGIN node (compute nodes have no internet). Downloads only — no installs, no compute.
+# Run on the LOGIN node (compute nodes have no internet). Small downloads only — no installs, no compute.
 set -euo pipefail
 ROOT="$HOME/scratch"
 PYB="$HOME/miniforge3/envs/venv_gpu/bin/python"     # only used to run `pip download`
@@ -29,10 +29,8 @@ for f in encoder.int8.onnx decoder.int8.onnx joiner.int8.onnx tokens.txt test_wa
 get "$HF/cgus/diar_streaming_sortformer_4spk-v2.1-onnx/resolve/main/diar_streaming_sortformer_4spk-v2.1.onnx" "$M/sortformer/diar_streaming_sortformer_4spk-v2.1.onnx"
 get https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx "$M/silero/silero_vad.onnx"
 
-for m in IS1009a IS1009b IS1009c IS1009d ES2004a ES2004b ES2004c ES2004d TS3003a TS3003b TS3003c TS3003d EN2002a EN2002b EN2002c EN2002d; do
-  get "https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/$m/audio/$m.Mix-Headset.wav" "$D/$m.wav"
-  get "https://raw.githubusercontent.com/pyannote/AMI-diarization-setup/main/only_words/rttms/test/$m.rttm" "$D/$m.rttm"
-done
+# Meeting audio: the AMI server is ~25x faster from a laptop than from the cluster, so download
+# meetings locally and rsync them instead (see cluster/README.md).
 echo "failed downloads: ${#FAILED[@]} ${FAILED[*]:-}"
 ls "$W" | wc -l; du -sh "$W" "$M" "$D" "$T"; md5sum "$M"/*/*.onnx "$D/ES2004a.wav" || true
 echo FETCH_DONE
