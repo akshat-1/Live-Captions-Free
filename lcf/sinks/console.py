@@ -9,7 +9,7 @@ from rich.console import Console, Group
 from rich.live import Live
 from rich.text import Text
 
-from lcf.events import Commit, Relabel, Status, Tentative
+from lcf.events import Activity, Commit, Relabel, Status, Tentative
 
 COLORS = ["cyan", "magenta", "yellow", "green", "bright_blue", "bright_red", "white"]
 
@@ -19,6 +19,7 @@ class ConsoleSink:
         self.max_lines = max_lines
         self.lines: OrderedDict[str, Commit] = OrderedDict()
         self.tentative: dict[str, str] = {}
+        self.speaking: dict[str, str | None] = {}     # stream -> speaker hint while voice is active
         self.status: dict[str, Status] = {}
         self._colors: dict[str, str] = {}
         self._lock = threading.Lock()
@@ -44,6 +45,11 @@ class ConsoleSink:
                 for sid in ev.seg_ids:
                     if sid in self.lines:
                         self.lines[sid] = self.lines[sid].model_copy(update={"speaker": ev.new_speaker})
+            elif isinstance(ev, Activity):
+                if ev.state == "start":
+                    self.speaking[ev.stream_id] = ev.speaker_hint
+                else:
+                    self.speaking.pop(ev.stream_id, None)
             elif isinstance(ev, Tentative):
                 self.tentative[ev.stream_id] = ev.text
             elif isinstance(ev, Status):
@@ -58,9 +64,13 @@ class ConsoleSink:
             t.append(f" {c.speaker} ", style=f"reverse {self._color(c.speaker)}")
             t.append(f" {c.text}")
             rows.append(t)
-        for sid, text in self.tentative.items():
+        for sid in sorted(set(self.tentative) | set(self.speaking)):
+            text = self.tentative.get(sid, "")
             if text:
                 rows.append(Text(f"   … {text}", style="italic grey58"))
+            elif sid in self.speaking:        # voice detected, words not recognised yet
+                hint = self.speaking[sid]
+                rows.append(Text(f"   {hint + ' ' if hint else ''}… speaking", style="italic grey50"))
         for feed, st in self.status.items():
             d = st.detail
             rows.append(Text(

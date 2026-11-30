@@ -276,15 +276,21 @@ def score_clip(events: list, rttm: str, start: float | None) -> dict:
     return {"words": len(words), "guessed_words": guessed,
             "guessed_share": round(guessed / max(len(words), 1), 4), "attribution": M.attribution(words, turns, to_file),
             "ttft_s": M.ttft(events, [t for t in turns_in if t.t0 >= off + 1.0], to_sess),
+            "feedback_s": M.feedback_latency(events, [t for t in turns_in if t.t0 >= off + 1.0], to_sess),
             "commit_latency_s": M.commit_latency(words), **st}
 
 
 def gate2_verdict(clip: dict, silence_words: int | None, info: dict) -> list[tuple[str, str, bool]]:
     rows = []
+    fb = clip.get("feedback_s", {})
+    rows.append(("first caption feedback (marker or text) p95 <= 0.5 s",
+                 f"p50 {fb.get('p50')} s, p95 {fb.get('p95')} s over {fb.get('n')} onsets "
+                 f"({fb.get('marker_already_showing', 0)} already showing, "
+                 f"{fb.get('onsets_without_feedback', 0)} none)",
+                 fb.get("n", 0) > 0 and fb["p95"] <= 0.5))
     tt = clip["ttft_s"]
-    rows.append(("first caption (TTFT) p95 <= 0.5 s",
-                 f"p50 {tt.get('p50')} s, p95 {tt.get('p95')} s over {tt.get('n')} onsets",
-                 tt.get("n", 0) > 0 and tt["p95"] <= 0.5))
+    rows.append(("first words (tentative text) — info",
+                 f"p50 {tt.get('p50')} s, p95 {tt.get('p95')} s over {tt.get('n')} onsets", None))
     cl = clip["commit_latency_s"]["from_word_end"]
     rows.append(("speaker-labelled line p95 <= 1.8 s (after word ends)",
                  f"p50 {cl.get('p50')} s, p95 {cl.get('p95')} s over {cl.get('n')} words",

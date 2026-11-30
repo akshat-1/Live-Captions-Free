@@ -7,7 +7,9 @@
 #PBS -l walltime=02:00:00
 #PBS -l select=1:ncpus=16:mem=32gb
 set -euo pipefail
-ROOT="$HOME/scratch"; ENV="$ROOT/lcf_env"; REPO="$ROOT/lcf/Live-Captions-Free"; DATA="$ROOT/lcf_data"
+ROOT="$HOME/scratch"; ENV="$ROOT/lcf_env"; DATA="$ROOT/lcf_data"
+REPO="${REPO:-$ROOT/lcf/Live-Captions-Free}"
+export PYTHONPATH="$REPO"   # a separate code copy can run without touching the shared checkout
 export LCF_CONFIG="$REPO/cluster/${RT_CONFIG:-cluster_rt.toml}"
 export PATH="$ENV/bin:$PATH"
 cd "$REPO"

@@ -216,7 +216,9 @@ class Engine:
             st.utt_n += 1
             st.utt_id = f"{sid}-u{st.utt_n}"
             st.session = self.asr.new_session(st.timeline.time_of(d.started_at))
-            st.speech_onsets.append(st.timeline.time_of(d.started_at + st.vad.preroll))
+            onset = st.timeline.time_of(d.started_at + st.vad.preroll)
+            st.speech_onsets.append(onset)
+            self._put(("activity", sid, st.utt_id, "start", onset, st.local))   # "speaking…" marker
             pre, actual = st.ring.read(d.started_at, pos + x.shape[0] - d.started_at)
             st.session.accept(pre)
         elif st.session is not None and (d.is_speech or d.ended_at is not None):
@@ -232,6 +234,7 @@ class Engine:
                 st.utt_n += 1
                 st.utt_id = f"{sid}-u{st.utt_n}"
                 st.session = self.asr.new_session(now)
+                self._put(("activity", sid, st.utt_id, "start", now, st.local))   # still speaking
 
     def _end_utterance(self, sid: str, st: StreamState, discard: bool) -> None:
         if st.session is None:
@@ -241,6 +244,7 @@ class Engine:
             upd = AsrUpdate(words=[], n_stable=0, final=True)
         now = st.timeline.time_of(st.asr_cursor)
         self._put(("asr", sid, st.utt_id, upd, now, st.local))
+        self._put(("activity", sid, st.utt_id, "end", now, st.local))
         st.session, st.utt_id = None, None
 
     # ---- diarizer thread -------------------------------------------------------------------
@@ -363,6 +367,9 @@ class Engine:
         if kind == "asr":
             _, sid, utt_id, upd, now, local = item
             self.fusion.on_asr(sid, utt_id, upd, now, local=local)
+        elif kind == "activity":
+            _, sid, utt_id, state, t_speech, local = item
+            self.fusion.on_activity(sid, utt_id, state, t_speech, local=local)
         elif kind == "diar":
             _, sid, frames = item
             self.fusion.on_diar(sid, frames)

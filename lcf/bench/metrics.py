@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from lcf.events import Commit, Relabel, Status, Tentative, from_json
+from lcf.events import Activity, Commit, Relabel, Status, Tentative, from_json
 
 
 def load_events(path: str | Path) -> list:
@@ -147,6 +147,45 @@ def ttft(events: list, turns: list[RefTurn], to_session, min_gap: float = 1.0) -
             continue
         vals.append(hit.t_emit - s_on)
     return _summary(vals) | {"onsets": len(onsets), "onsets_without_text": missed}
+
+
+def _onsets(turns: list[RefTurn], min_gap: float) -> list[float]:
+    onsets, last_end = [], -1e9
+    for t in turns:
+        if t.t0 - last_end >= min_gap:
+            onsets.append(t.t0)
+        last_end = max(last_end, t.t1)
+    return onsets
+
+
+def feedback_latency(events: list, turns: list[RefTurn], to_session, min_gap: float = 1.0) -> dict:
+    """Time from a reference speech onset to the first *visual feedback*: a "speaking…" marker
+    (Activity start) or tentative text, whichever comes first. If a marker is already showing at
+    the onset (the voice gate was still open from earlier speech) the feedback time is 0."""
+    acts = [e for e in events if isinstance(e, Activity)]
+    tents = [e for e in events if isinstance(e, Tentative) and e.text and e.words]
+    vals, missed, already = [], 0, 0
+    for on in _onsets(turns, min_gap):
+        s_on = to_session(on)
+        showing = False
+        for e in acts:                      # marker state at the onset instant
+            if e.t_emit > s_on:
+                break
+            showing = e.state == "start"
+        if showing:
+            already += 1
+            vals.append(0.0)
+            continue
+        cands = [e.t_emit for e in acts if e.state == "start" and e.t_emit >= s_on - 0.05
+                 and s_on - 0.6 <= e.t_speech <= s_on + 2.0]
+        cands += [e.t_emit for e in tents if e.t_emit >= s_on - 0.05
+                  and s_on - 0.6 <= e.words[0].t0 <= s_on + 2.0]
+        if not cands:
+            missed += 1
+            continue
+        vals.append(min(cands) - s_on)
+    return _summary(vals) | {"onsets": len(_onsets(turns, min_gap)), "onsets_without_feedback": missed,
+                             "marker_already_showing": already}
 
 
 def commit_latency(words: list[FinalWord]) -> dict:

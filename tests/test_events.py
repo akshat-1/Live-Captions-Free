@@ -23,5 +23,11 @@ def test_unknown_fields_are_ignored():
 
 def test_schema_export_mentions_every_event():
     s = str(json_schema())
-    for name in ("Tentative", "Commit", "Relabel", "Status"):
+    for name in ("Activity", "Tentative", "Commit", "Relabel", "Status"):
         assert name in s
+
+
+def test_activity_roundtrip():
+    from lcf.events import Activity
+    e = Activity(stream_id="mic", utt_id="m1", state="start", t_speech=1.25, speaker_hint="You")
+    assert from_json(to_json(e)) == e

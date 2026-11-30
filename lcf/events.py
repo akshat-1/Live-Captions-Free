@@ -36,6 +36,19 @@ class Tentative(_Base):
     words: list[Word] = Field(default_factory=list)
 
 
+class Activity(_Base):
+    """Someone started / stopped talking on this stream (voice detector), before any words exist.
+    UIs show a "speaking…" marker until Tentative text arrives. speaker_hint is set only when the
+    speaker is certain (the local microphone = the user); for remote audio it is None because the
+    diarizer cannot know a new voice at onset."""
+    type: Literal["activity"] = "activity"
+    stream_id: str
+    utt_id: str
+    state: Literal["start", "end"]
+    t_speech: float              # session seconds where speech was detected (start) / ended (end)
+    speaker_hint: str | None = None
+
+
 class Commit(_Base):
     """Final text for one caption line, with its speaker."""
     type: Literal["commit"] = "commit"
@@ -70,7 +83,7 @@ class Status(_Base):
     detail: dict[str, float | int | str] = Field(default_factory=dict)
 
 
-Event = Annotated[Union[Tentative, Commit, Relabel, Status], Field(discriminator="type")]
+Event = Annotated[Union[Activity, Tentative, Commit, Relabel, Status], Field(discriminator="type")]
 _adapter: TypeAdapter[Event] = TypeAdapter(Event)
 
 
@@ -78,7 +91,7 @@ def to_json(ev: _Base) -> str:
     return ev.model_dump_json(by_alias=True)
 
 
-def from_json(raw: str | bytes) -> Tentative | Commit | Relabel | Status:
+def from_json(raw: str | bytes) -> Activity | Tentative | Commit | Relabel | Status:
     return _adapter.validate_json(raw)
 
 

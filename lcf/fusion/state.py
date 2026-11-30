@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from lcf.config import FusionCfg
-from lcf.events import Commit, Relabel, Tentative, Word
+from lcf.events import Activity, Commit, Relabel, Tentative, Word
 from lcf.fusion.aligner import SpeakerTimeline, WordSpeaker, speaker_label
 from lcf.interfaces import AsrUpdate, AsrWord, DiarFrames
 
@@ -133,6 +133,11 @@ class FusionStream:
     def on_diar(self, frames: DiarFrames) -> None:
         if self.timeline is not None:
             self.timeline.add(frames)
+
+    def on_activity(self, utt_id: str, state: str, t_speech: float) -> None:
+        hint = self.cfg.local_speaker_name if self.local else None
+        self.emit(Activity(stream_id=self.stream_id, utt_id=utt_id, state=state,  # type: ignore[arg-type]
+                           t_speech=round(t_speech, 3), speaker_hint=hint))
 
     # ---- core -----------------------------------------------------------------------------
     def _ref_now(self) -> float:
@@ -386,6 +391,10 @@ class Fusion:
 
     def on_diar(self, stream_id: str, frames: DiarFrames) -> None:
         self.stream(stream_id).on_diar(frames)
+
+    def on_activity(self, stream_id: str, utt_id: str, state: str, t_speech: float,
+                    local: bool = False) -> None:
+        self.stream(stream_id, local).on_activity(utt_id, state, t_speech)
 
     def tick(self, stream_id: str, now: float) -> None:
         if stream_id in self.streams:

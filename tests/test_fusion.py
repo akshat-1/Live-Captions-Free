@@ -185,3 +185,12 @@ def test_guessed_line_is_relabelled_long_after_the_5s_window():
     f.tick("r", 26.5)
     rel = [e for e in out if isinstance(e, Relabel)]
     assert any(r.new_speaker == "SPEAKER_03" for r in rel)
+
+
+def test_activity_marker_hint_only_for_the_microphone():
+    from lcf.events import Activity
+    f, out = make()
+    f.on_activity("r", "u1", "start", 1.0)
+    f.on_activity("mic", "m1", "start", 1.0, local=True)
+    acts = [e for e in out if isinstance(e, Activity)]
+    assert [(a.stream_id, a.speaker_hint) for a in acts] == [("r", None), ("mic", "You")]

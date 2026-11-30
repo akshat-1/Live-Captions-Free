@@ -32,4 +32,9 @@ def test_replay_produces_committed_caption(tmp_path):
     assert all(c.speaker == "SPEAKER_??" for c in commits.values())   # no diarizer in this test
     assert any(isinstance(e, Tentative) for e in mem.events)
     assert any(isinstance(e, Status) for e in mem.events)
+    from lcf.events import Activity
+    acts = [e for e in mem.events if isinstance(e, Activity)]
+    assert acts and acts[0].state == "start" and acts[-1].state == "end"
+    first_text = next(e for e in mem.events if isinstance(e, Tentative) and e.text)
+    assert acts[0].seq < first_text.seq                    # the marker comes before any words
     assert not eng.errors

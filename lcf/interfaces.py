@@ -10,7 +10,7 @@ from typing import Callable, Literal, Protocol, runtime_checkable
 
 import numpy as np
 
-from lcf.events import Commit, Relabel, Status, Tentative
+from lcf.events import Activity, Commit, Relabel, Status, Tentative
 
 Channel = Literal["remote", "local"]   # remote = the video/call audio, local = the user's microphone
 
@@ -134,7 +134,7 @@ class SpeakerProfileStore(Protocol):
     def rename(self, profile_id: str, name: str) -> None: ...
 
 
-CaptionEvent = Tentative | Commit | Relabel | Status
+CaptionEvent = Activity | Tentative | Commit | Relabel | Status
 
 
 @runtime_checkable

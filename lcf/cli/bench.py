@@ -22,13 +22,16 @@ from lcf.cli.common import setup_logging
 CHIME = "/usr/share/sounds/freedesktop/stereo/message-new-instant.oga"
 
 
-def table(title: str, rows: list[tuple[str, str, bool]]) -> bool:
+def table(title: str, rows: list[tuple[str, str, bool | None]]) -> bool:
     t = Table(title=title, show_lines=False)
     t.add_column("check")
     t.add_column("measured")
     t.add_column("result")
     ok = True
     for name, val, passed in rows:
+        if passed is None:                       # informational row
+            t.add_row(name, val, "[blue]INFO[/]")
+            continue
         ok &= passed
         t.add_row(name, val, "[green]PASS[/]" if passed else "[red]FAIL[/]")
     Console().print(t)

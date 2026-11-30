@@ -65,6 +65,8 @@ and is appended to the current line → `Commit` (upsert by `seg_id`). Guessed l
 when the diarizer catches up → `Relabel`. Microphone words skip all of this → `You`.
 
 ### 7. Event schema `lcf.v1` (`lcf/events.py`, JSON Schema via `python -m lcf.events`)
+`Activity{stream_id, utt_id, state: start|end, t_speech, speaker_hint}` (voice detected → UIs show
+a "speaking…" marker until words arrive; `speaker_hint` only for the mic = "You") ·
 `Tentative{stream_id, utt_id, text, words[]}` · `Commit{seg_id, speaker, speaker_conf, text,
 words[], t0, t1}` (upsert: same seg_id re-sent with more words; committed words never change) ·
 `Relabel{seg_ids[], old_speaker, new_speaker}` · `Status{feed, state, lag_ms, vram_mb, rss_mb,
@@ -78,6 +80,13 @@ new adapter implementing `StreamingASREngine`. Text post-processing stays inside
 ### 9. No training
 Pretrained models only (the spec forbids training; the available GPU cluster is reserved for a
 targeted fine-tune *only if* gates fail on a specific domain, decided with the user).
+
+### 10. First-caption target: "speaking…" marker (decided with the user, 2026-11-30)
+Measured model-only, the streaming ASR shows a turn's first word ~0.6 s (median) after speech
+starts: it skips quiet openings ("mm", "uh") and needs most of a word before emitting it. The 80 ms
+chunk export does not improve turn starts (0.62 s) and doubles compute. So the ≤ 0.5 s target is met
+with an `Activity` marker at voice onset; time-to-first-*words* is still reported (info row in
+Gate 2) so the real word latency is never hidden.
 
 ## Consequences / risks
 * Sortformer is capped at 4 speakers; > 4 needs a clustering diarizer behind the same interface.
