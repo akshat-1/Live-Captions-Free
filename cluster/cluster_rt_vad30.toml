@@ -1,0 +1,19 @@
+# Real-time all-CPU run, voice trigger lowered to 0.30/0.20 (quiet / distant speakers).
+[runtime]
+models_dir = "~/scratch/lcf_models"
+cuda_lib_dirs = []
+
+[asr]
+provider = "cpu"
+num_threads = 4
+
+[diar]
+provider = "cpu"
+num_threads = 8
+
+[vad]
+threshold_on = 0.30
+threshold_off = 0.20
+
+[output]
+log_dir = "~/scratch/lcf_runs/logs"
