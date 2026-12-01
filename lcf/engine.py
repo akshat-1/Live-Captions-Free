@@ -183,6 +183,7 @@ class Engine:
         self.s = settings
         self.persistent = persistent
         self._lock = threading.RLock()        # guards self.streams and the diarizer pool
+        self._diar_free = threading.Condition(self._lock)
         self._running = False
         self._diar_pool: list = []
         self._sid_counts: dict[str, int] = {}
@@ -226,8 +227,17 @@ class Engine:
             self._release_diar(self._take_diar())   # load the diarizer now, not at first attach
 
     # ---- feeds: attach / detach / pause (any thread) ----------------------------------------
-    def _take_diar(self):
-        with self._lock:
+    def _take_diar(self, handover_wait_s: float = 3.0):
+        with self._diar_free:
+            # a feed being detached hands its diarizer over within a step or two: wait for it
+            # rather than loading a second one (on the GPU that is another ~0.6 GB worker)
+            deadline = time.monotonic() + handover_wait_s
+            while not self._diar_pool and any(st.detaching and st.diar is not None and not st.diar_done
+                                              for st in self.streams.values()):
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    break
+                self._diar_free.wait(left)
             if self._diar_pool:
                 return self._diar_pool.pop()
         d = self._diar_factory()
@@ -237,8 +247,9 @@ class Engine:
 
     def _release_diar(self, d) -> None:
         d.reset()
-        with self._lock:
+        with self._diar_free:
             self._diar_pool.append(d)
+            self._diar_free.notify_all()
 
     def _make_stream(self, src: AudioVideoSource) -> StreamState:
         local = src.channel == "local"
@@ -286,7 +297,9 @@ class Engine:
             if st is None or st.detaching:
                 return False
             st.detaching = True
-        st.source.stop()
+        # stopping a capture process can take a moment (ffmpeg flushing); its audio is already
+        # ignored, so don't make the switch wait for it
+        threading.Thread(target=st.source.stop, name=f"stop-{stream_id}", daemon=True).start()
         log.info("detaching %s", stream_id)
         return True
 
@@ -448,6 +461,13 @@ class Engine:
                 for sid, st in items:
                     if st.diar_done:
                         continue
+                    if st.detaching:
+                        # switching feeds: hand the diarizer over now instead of finishing the old
+                        # feed's last second (those words keep the speakers seen so far / a guess)
+                        self._release_diar(st.diar)
+                        st.diar_done = True
+                        self._put(("diar_done", sid))
+                        continue
                     avail = st.ring.end - st.diar_cursor
                     if avail >= step:
                         x, actual = st.ring.read(st.diar_cursor, avail)
@@ -467,9 +487,9 @@ class Engine:
                                 self._emit_diar(sid, st, fr)
                         for fr in st.diar.flush():
                             self._emit_diar(sid, st, fr)
-                        st.diar_done = True
                         if self.persistent or st.detaching:   # hand the diarizer to the next feed
                             self._release_diar(st.diar)
+                        st.diar_done = True
                         self._put(("diar_done", sid))
                 if not self.persistent and items and all(st.diar_done for _, st in items):
                     break

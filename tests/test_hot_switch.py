@@ -151,13 +151,13 @@ def test_attach_switch_detach_reuses_models():
         assert _wait(lambda: a not in eng.streams)  # old feed committed and removed
         assert _wait(lambda: any(isinstance(e, Commit) and e.stream_id == b for e in mem.events))
         assert time.monotonic() - t_switch < 3.0
-        assert FakeDiar.made <= 2                   # diarizer handed over, not reloaded each time
+        assert FakeDiar.made == 1                   # diarizer handed over, never a second one
         # same name again gets a fresh id (old lines in the log stay unambiguous)
         eng.detach(b)
         c = eng.attach(FakeSource("tab"))
         assert c != a and c.startswith("tab")
         assert _wait(lambda: b not in eng.streams)
-        assert FakeDiar.made <= 2
+        assert FakeDiar.made == 1
         detached = [e for e in mem.events if isinstance(e, Status) and e.state == "detached"]
         assert {d.detail["stream"] for d in detached} >= {a, b}
         assert not eng.errors

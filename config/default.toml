@@ -60,3 +60,11 @@ local_speaker_name = "You"
 [output]
 log_dir = "logs"
 console = true
+
+[server]
+host = "127.0.0.1"              # local only; never expose this port
+port = 8765
+client_queue = 500              # events buffered per slow client (tentative/status dropped first)
+# Browser pages may not connect; only our extensions (and local programs, which send no Origin).
+allowed_origins = ["moz-extension://*", "chrome-extension://*"]
+sessions_db = "~/.local/share/lcf/sessions.db"

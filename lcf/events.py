@@ -83,7 +83,21 @@ class Status(_Base):
     detail: dict[str, float | int | str] = Field(default_factory=dict)
 
 
-Event = Annotated[Union[Activity, Tentative, Commit, Relabel, Status], Field(discriminator="type")]
+class FeedInfo(BaseModel):
+    stream_id: str
+    label: str
+    local: bool = False
+    state: str = "attached"
+
+
+class Feeds(_Base):
+    """The feeds currently attached (sent by the daemon when they change and to new clients)."""
+    type: Literal["feeds"] = "feeds"
+    feeds: list[FeedInfo] = Field(default_factory=list)
+    session_id: str | None = None
+
+
+Event = Annotated[Union[Activity, Tentative, Commit, Relabel, Status, Feeds], Field(discriminator="type")]
 _adapter: TypeAdapter[Event] = TypeAdapter(Event)
 
 
@@ -91,7 +105,7 @@ def to_json(ev: _Base) -> str:
     return ev.model_dump_json(by_alias=True)
 
 
-def from_json(raw: str | bytes) -> Activity | Tentative | Commit | Relabel | Status:
+def from_json(raw: str | bytes) -> Activity | Tentative | Commit | Relabel | Status | Feeds:
     return _adapter.validate_json(raw)
 
 

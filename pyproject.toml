@@ -12,6 +12,7 @@ dependencies = [
     "pydantic>=2.7",
     "rich>=13",
     "soundfile>=0.12",
+    "websockets>=13",          # lcf-daemon <-> overlay / browser extension
 ]
 
 [project.optional-dependencies]
@@ -22,6 +23,8 @@ lcf-capture = "lcf.cli.capture:main"
 lcf-engine = "lcf.cli.engine:main"
 lcf-bench = "lcf.cli.bench:main"
 lcf-models = "lcf.cli.models:main"
+lcf-daemon = "lcf.cli.daemon:main"
+lcf-ctl = "lcf.cli.ctl:main"
 
 [build-system]
 requires = ["setuptools>=68"]

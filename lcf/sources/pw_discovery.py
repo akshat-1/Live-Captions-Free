@@ -85,3 +85,43 @@ def find_app(selector: str) -> PwNode | None:
     cands = [n for n in list_apps() if n.matches(selector)]
     cands.sort(key=lambda n: (n.state != "running", -n.serial))
     return cands[0] if cands else None
+
+
+def _norm(s: str) -> str:
+    import re
+    s = re.sub(r"^\(\d+\)\s*", "", s or "")            # "(38) Title" unread-count prefixes
+    return re.sub(r"\s+", " ", s).strip().lower()
+
+
+def find_tab(title: str, browser: str = "", nodes: list[PwNode] | None = None
+             ) -> tuple[PwNode | None, list[PwNode]]:
+    """The audio stream of a browser tab, for browsers without tabCapture (Firefox family).
+
+    Firefox names each audio stream after the page title *when the stream is created* (sometimes
+    just "YouTube" or "AudioStream"), so: prefer a running stream of that browser whose name matches
+    the title; else the browser's only running stream. Returns (match or None, candidates)."""
+    apps = nodes if nodes is not None else list_apps()
+    b = browser.strip().lower()
+    mine = [n for n in apps if not b or n.matches(b)] or apps
+    t = _norm(title)
+
+    def score(n: PwNode) -> int:
+        m = _norm(n.media_name)
+        if not m or not t:
+            return 0
+        if m == t:
+            return 3
+        if m in t or t in m:
+            return 2 if len(m) >= 6 else 1                # "YouTube" in "... - YouTube" is weak
+        return 0
+
+    running = [n for n in mine if n.state == "running"]
+    ranked = sorted(mine, key=lambda n: (-score(n), n.state != "running", -n.serial))
+    best = ranked[0] if ranked else None
+    if best is not None and score(best) >= 2:
+        return best, ranked
+    if len(running) == 1:
+        return running[0], ranked
+    if best is not None and score(best) == 1 and sum(score(n) == 1 for n in mine) == 1:
+        return best, ranked
+    return None, ranked

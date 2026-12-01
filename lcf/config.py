@@ -76,6 +76,14 @@ class OutputCfg(BaseModel):
     console: bool = True
 
 
+class ServerCfg(BaseModel):
+    host: str = "127.0.0.1"
+    port: int = 8765
+    client_queue: int = 500               # events buffered per slow client before dropping
+    allowed_origins: list[str] = ["moz-extension://*", "chrome-extension://*"]
+    sessions_db: str = "~/.local/share/lcf/sessions.db"
+
+
 class Settings(BaseModel):
     runtime: RuntimeCfg = Field(default_factory=RuntimeCfg)
     audio: AudioCfg = Field(default_factory=AudioCfg)
@@ -84,6 +92,7 @@ class Settings(BaseModel):
     diar: DiarCfg = Field(default_factory=DiarCfg)
     fusion: FusionCfg = Field(default_factory=FusionCfg)
     output: OutputCfg = Field(default_factory=OutputCfg)
+    server: ServerCfg = Field(default_factory=ServerCfg)
     models: dict[str, Any] = Field(default_factory=dict)
 
     def asr_model_entry(self) -> dict[str, Any]:

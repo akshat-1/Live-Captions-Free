@@ -1,0 +1,66 @@
+"""lcf-daemon: run the captioning engine as a local service (models stay loaded; feeds are attached
+and switched by the overlay, the browser extension or lcf-ctl).
+
+  lcf-daemon                      # then: lcf-overlay, or the browser extension
+  lcf-daemon --app firefox        # attach a feed right away
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import signal
+
+from lcf.cli.common import setup_logging
+
+
+def main(argv: list[str] | None = None) -> None:
+    p = argparse.ArgumentParser(prog="lcf-daemon", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--config", help="TOML file overriding config/default.toml")
+    p.add_argument("--port", type=int)
+    p.add_argument("--cpu", action="store_true", help="run the models on the CPU")
+    p.add_argument("--no-diar", action="store_true")
+    p.add_argument("--no-save", action="store_true", help="do not save the session to SQLite")
+    p.add_argument("--app", help="attach this application at start")
+    p.add_argument("--url", help="attach this stream URL at start")
+    p.add_argument("--file", help="replay this file (real time) at start")
+    p.add_argument("--mic", nargs="?", const="default", default=None, help="also caption the microphone as 'You'")
+    p.add_argument("--log", help="also write every event to this JSONL file")
+    p.add_argument("-v", "--verbose", action="store_true")
+    a = p.parse_args(argv)
+    setup_logging(a.verbose)
+
+    from lcf.config import load_settings
+    from lcf.server.daemon import Daemon
+    over: dict = {}
+    if a.cpu:
+        over = {"asr": {"provider": "cpu"}, "diar": {"provider": "cpu"}}
+    if a.no_diar:
+        over.setdefault("diar", {})["enabled"] = False
+    if a.port:
+        over["server"] = {"port": a.port}
+    s = load_settings(a.config, **over)
+    extra = []
+    if a.log:
+        from lcf.sinks.jsonl import JsonlSink
+        extra.append(JsonlSink(a.log, s.output.log_dir))
+    d = Daemon(s, extra_sinks=extra, save_sessions=not a.no_save)
+    for n in d.engine.notices:
+        print(f"note: {n}", flush=True)
+    for kind, val in (("app", a.app), ("url", a.url), ("file", a.file)):
+        if val:
+            req = {"kind": kind, "target": val, "url": val, "path": val}
+            print("attached:", d.attach(req))
+    if a.mic:
+        print("attached:", d.attach({"kind": "mic", "name": a.mic}))
+    print(f"lcf-daemon ready on ws://{s.server.host}:{s.server.port}  (session "
+          f"{d.sqlite.session_id if d.sqlite else 'not saved'}; Ctrl+C to stop)", flush=True)
+
+    loop = asyncio.new_event_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, d.stop)
+    loop.run_until_complete(d.serve())
+
+
+if __name__ == "__main__":
+    main()

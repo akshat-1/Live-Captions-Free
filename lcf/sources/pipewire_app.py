@@ -33,16 +33,21 @@ class PipeWireAppSource(SubprocessPCMSource):
     restart_delay_s = 1.0
     poll_s = 1.0
 
-    def __init__(self, selector: str, stream_id: str = "app", block_ms: int = 20) -> None:
-        super().__init__(stream_id=stream_id, channel="remote", label=f"app: {selector}",
+    def __init__(self, selector: str, stream_id: str = "app", block_ms: int = 20,
+                 tab_title: str | None = None, browser: str = "") -> None:
+        super().__init__(stream_id=stream_id, channel="remote",
+                         label=f"tab: {tab_title}" if tab_title else f"app: {selector}",
                          block_ms=block_ms, pace=0.0, realtime=True)
         self.selector = selector
+        self.tab_title, self.browser = tab_title, browser
         self.node: pw_discovery.PwNode | None = None
         self._watch: threading.Thread | None = None
 
     def command(self) -> list[str]:
         node = pw_discovery.find_app(self.selector)
-        if node is None and self.node is not None:      # same app name, new stream (tab reload)
+        if node is None and self.tab_title:             # tab's stream re-created (reload / seek)
+            node, _ = pw_discovery.find_tab(self.tab_title, self.browser)
+        elif node is None and self.node is not None:    # same app name, new stream (tab reload)
             node = pw_discovery.find_app(self.node.app_name or self.node.binary)
         if node is None:
             raise OSError(f"no application matching {self.selector!r} is playing audio")
