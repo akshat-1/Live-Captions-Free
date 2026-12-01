@@ -88,6 +88,8 @@ class FeedInfo(BaseModel):
     label: str
     local: bool = False
     state: str = "attached"
+    pid: int | None = None          # process playing the audio (lets the overlay dock to its window)
+    app: str = ""                   # its application / binary name, e.g. "firedragon", "mpv"
 
 
 class Feeds(_Base):

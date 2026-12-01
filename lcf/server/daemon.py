@@ -138,7 +138,8 @@ class Daemon:
             return
         self._feeds_sig = sig
         ev = Feeds(feeds=[FeedInfo(stream_id=f["stream_id"], label=f["label"], local=f["local"],
-                                   state="detaching" if f["detaching"] else f["state"]) for f in feeds],
+                                   state="detaching" if f["detaching"] else f["state"],
+                                   pid=f.get("pid"), app=f.get("app") or "") for f in feeds],
                    session_id=self.sqlite.session_id if self.sqlite else None)
         ev.t_emit = round(self.engine.clock.seconds(), 4)
         self.engine._to_sinks(ev)
@@ -154,7 +155,7 @@ class Daemon:
             if node is None:
                 raise LookupError(f"no application matching {req['target']!r} is playing audio")
             src = PipeWireAppSource(str(node.serial), stream_id="app")
-            src.label = node.label
+            src.label, src.node = node.label, node
             return src
         if kind == "tab":          # Firefox family: the tab's own PipeWire stream
             title, browser = str(req.get("title", "")), str(req.get("browser", ""))
@@ -163,6 +164,7 @@ class Daemon:
                 names = "; ".join(f"{n.serial}: {n.label} ({n.state})" for n in cands[:6]) or "none"
                 raise LookupError(f"could not tell which audio stream is this tab; pick one: {names}")
             src = PipeWireAppSource(str(node.serial), stream_id="tab", tab_title=title, browser=browser)
+            src.node = node
             return src
         if kind == "url":
             return FFmpegStreamSource(str(req["url"]))

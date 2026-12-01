@@ -76,7 +76,7 @@ class CaptionModel:
             sid = ev.get("stream_id", "")
             changed = self.tent.get(sid, "") != ev.get("text", "")
             self.tent[sid] = ev.get("text", "")
-            if ev.get("text"):
+            if (ev.get("text") or "").strip():
                 self.last_activity = now
             return changed
         if t == "activity":
@@ -116,7 +116,7 @@ class CaptionModel:
                 out.append(Row("line", self._clip(seg["text"]), seg["speaker"],
                                speaker_color(seg["speaker"]), seg["stream_id"]))
         for sid, text in self.tent.items():
-            if text:
+            if text and text.strip():
                 out.append(Row("live", self._clip(text), stream_id=sid))
         live_streams = {r.stream_id for r in out if r.kind == "live"}
         for sid, (on, hint) in self.speaking.items():

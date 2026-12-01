@@ -4,9 +4,12 @@ Runs on the system Python with PySide6 (no engine dependencies). On KDE/wlroots 
 layer-shell surface on the *overlay* layer, so it stays above fullscreen video; elsewhere it is a
 frameless always-on-top window.
 
-Locked (default): mouse clicks go through to the video underneath.
-Unlocked (tray menu, or `lcf-ctl overlay unlock`): drag to move, scroll to change the text size,
-press L or Esc to lock again. Position and size are remembered.
+Move it any time by dragging the grip (the dots on its left edge) up or down; double-click the
+grip to reset. The rest of the bar is click-through: clicks go to the video underneath.
+When the attached feed is an app with a window (KDE), the bar docks to the bottom of that window:
+it follows the window when it moves, resizes or goes fullscreen, and the drag sets how high above
+the window's bottom edge it sits. Unlocked mode (tray menu, `lcf-ctl overlay unlock`) makes the
+whole bar draggable and lets you scroll to change the text size; L or Esc locks it again.
 """
 from __future__ import annotations
 
@@ -18,14 +21,15 @@ import os
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, Qt, QTimer, QUrl
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtCore import QPoint, QPointF, QRect, Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap, QRegion
 from PySide6.QtWebSockets import QWebSocket
 from PySide6.QtWidgets import (QApplication, QFileDialog, QInputDialog, QLabel, QMenu,
                                QSystemTrayIcon)
 
 from lcf.overlay.layershell import (ANCHOR_BOTTOM, ANCHOR_LEFT, KBD_NONE, KBD_ON_DEMAND,
                                     LAYER_OVERLAY, LayerShell)
+from lcf.overlay.dock import WindowTracker
 from lcf.overlay.model import CaptionModel, short_speaker
 
 log = logging.getLogger("lcf.overlay")
@@ -33,7 +37,8 @@ CONF = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "lcf" 
 
 
 def load_conf() -> dict:
-    d = {"font_px": 26, "width_frac": 0.62, "bottom": 90, "left": None, "max_lines": 2}
+    d = {"font_px": 26, "width_frac": 0.62, "bottom": 90, "left": None, "max_lines": 2,
+         "dock_lift": 0.07, "dock": True}
     try:
         d.update(json.loads(CONF.read_text()))
     except (OSError, ValueError):
@@ -100,6 +105,8 @@ class CaptionBar(QLabel):
         self.locked = True
         self.layer: LayerShell | None = None
         self._drag: QPoint | None = None
+        self.dock_rect = None                  # (x, y, w, h, fullscreen) of the attached app's window
+        self.setMouseTracking(True)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.label = self
@@ -114,11 +121,56 @@ class CaptionBar(QLabel):
         self._apply_mode(first=True)
 
     # ---- window placement -----------------------------------------------------------------
-    def _geometry(self) -> tuple[int, int]:
-        scr = (self.screen() or QApplication.primaryScreen()).geometry()
+    GRIP = 26                                  # px: drag handle on the left edge
+
+    def _screen(self):
+        return (self.screen() or QApplication.primaryScreen()).geometry()
+
+    def _geometry(self) -> tuple[int, int, int]:
+        """(width, left margin, bottom margin) on the screen."""
+        scr = self._screen()
         w = int(scr.width() * self.conf["width_frac"])
-        left = self.conf["left"] if self.conf["left"] is not None else (scr.width() - w) // 2
-        return w, max(0, min(left, scr.width() - 80))
+        d = self.dock_rect if self.conf.get("dock", True) else None
+        if d is not None:
+            x, y, dw, dh, _ = d
+            w = max(240, min(w, int(dw * 0.94)))
+            left = int(x - scr.x() + (dw - w) / 2)
+            bottom = int(scr.y() + scr.height() - (y + dh) + self.conf["dock_lift"] * dh)
+        else:
+            left = self.conf["left"] if self.conf["left"] is not None else (scr.width() - w) // 2
+            bottom = self.conf["bottom"]
+        left = max(0, min(left, scr.width() - min(w, scr.width())))
+        bottom = max(0, min(bottom, scr.height() - max(self.height(), 40)))
+        return w, left, bottom
+
+    def place(self) -> None:
+        w, left, bottom = self._geometry()
+        if w != self.width():
+            self.setFixedWidth(w)
+            self.setFixedHeight(max(1, self.heightForWidth(w)))
+        if self.layer is not None:
+            self.layer.set_margins(left=left, bottom=bottom)
+        else:
+            scr = self._screen()
+            self.move(scr.x() + left, scr.y() + scr.height() - bottom - self.height())
+        self._update_input()
+
+    def set_dock(self, rect) -> None:
+        if rect != self.dock_rect:
+            self.dock_rect = rect
+            self.place()
+            w, left, bottom = self._geometry()
+            log.debug("dock %s -> bar width %d, left %d, bottom %d", rect, w, left, bottom)
+
+    def _grip_rect(self) -> QRect:
+        return QRect(0, 0, self.GRIP + 6, self.height())
+
+    def _update_input(self) -> None:
+        """Locked: only the grip takes the mouse; everything else is click-through."""
+        h = self.windowHandle()
+        if h is None:
+            return
+        h.setMask(QRegion(self._grip_rect()) if self.locked else QRegion())
 
     def _apply_mode(self, first: bool = False) -> None:
         """(Re)create the native window: click-through when locked, interactive when unlocked."""
@@ -130,9 +182,9 @@ class CaptionBar(QLabel):
         if not on_wayland:                  # layer-shell keeps us on top; elsewhere ask the WM
             flags |= Qt.WindowStaysOnTopHint | Qt.Tool
         if self.locked:
-            flags |= Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus
+            flags |= Qt.WindowDoesNotAcceptFocus   # input limited to the grip by a mask instead
         self.setWindowFlags(flags)
-        w, left = self._geometry()
+        w, left, bottom = self._geometry()
         self.setFixedWidth(w)
         self.winId()
         self.layer = LayerShell.get(self.windowHandle())
@@ -141,14 +193,15 @@ class CaptionBar(QLabel):
             self.layer.set_anchors(ANCHOR_BOTTOM | ANCHOR_LEFT)
             self.layer.set_exclusive_zone(-1)            # don't push other windows away
             self.layer.set_keyboard(KBD_NONE if self.locked else KBD_ON_DEMAND)
-            self.layer.set_margins(left=left, bottom=self.conf["bottom"])
+            self.layer.set_margins(left=left, bottom=bottom)
         else:                                            # X11 / no layer-shell: move ourselves
-            scr = (self.screen() or QApplication.primaryScreen()).geometry()
+            scr = self._screen()
             self.adjustSize()
-            self.move(scr.x() + left, scr.y() + scr.height() - self.conf["bottom"] - self.height())
+            self.move(scr.x() + left, scr.y() + scr.height() - bottom - self.height())
         self.render()
         if first or visible:
             self.show()
+        self._update_input()
 
     def set_locked(self, locked: bool) -> None:
         if locked != self.locked:
@@ -162,18 +215,21 @@ class CaptionBar(QLabel):
         self.render()
 
     def _move_by(self, dx: int, dy: int) -> None:
-        w, left = self._geometry()
-        self.conf["left"] = left + dx
-        self.conf["bottom"] = max(0, self.conf["bottom"] - dy)
-        _, left = self._geometry()
-        if self.layer is not None:
-            self.layer.set_margins(left=left, bottom=self.conf["bottom"])
+        d = self.dock_rect if self.conf.get("dock", True) else None
+        if d is not None:          # docked: up / down = height above the window's bottom edge
+            self.conf["dock_lift"] = max(0.0, min(0.85, self.conf["dock_lift"] - dy / max(1.0, d[3])))
         else:
-            self.move(self.x() + dx, self.y() + dy)
+            _, left, bottom = self._geometry()
+            self.conf["left"] = left + dx
+            self.conf["bottom"] = max(0, bottom - dy)
+        self.place()
 
-    # ---- unlocked interaction ----------------------------------------------------------------
+    # ---- mouse: drag by the grip (always) or anywhere (unlocked) -------------------------------
+    def _in_grip(self, pos) -> bool:
+        return self._grip_rect().contains(pos.toPoint() if hasattr(pos, "toPoint") else pos)
+
     def mousePressEvent(self, e) -> None:
-        if not self.locked and e.button() == Qt.LeftButton:
+        if e.button() == Qt.LeftButton and (not self.locked or self._in_grip(e.position())):
             self._drag = e.globalPosition().toPoint()
 
     def mouseMoveEvent(self, e) -> None:
@@ -182,11 +238,19 @@ class CaptionBar(QLabel):
             d = p - self._drag
             self._drag = p
             self._move_by(d.x(), d.y())
+        else:
+            self.setCursor(Qt.SizeVerCursor if self._in_grip(e.position()) else Qt.ArrowCursor)
 
     def mouseReleaseEvent(self, e) -> None:
         if self._drag is not None:
             self._drag = None
             save_conf(self.conf)
+
+    def mouseDoubleClickEvent(self, e) -> None:
+        if self._in_grip(e.position()):              # reset the position
+            self.conf.update(dock_lift=0.07, bottom=90, left=None)
+            save_conf(self.conf)
+            self.place()
 
     def wheelEvent(self, e) -> None:
         if not self.locked:
@@ -211,6 +275,13 @@ class CaptionBar(QLabel):
                 pen = QPen(QColor("#60a5fa"), 2, Qt.DashLine)
                 p.setPen(pen); p.setBrush(Qt.NoBrush)
                 p.drawRoundedRect(r, 12, 12)
+            # grip: two columns of dots on the left edge
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(156, 163, 175, 200))
+            cy = self.height() / 2
+            for col in (10, 17):
+                for k in (-2, -1, 0, 1, 2):
+                    p.drawEllipse(QPointF(col, cy + k * 7), 1.8, 1.8)
             p.end()
         super().paintEvent(e)
 
@@ -241,10 +312,13 @@ class CaptionBar(QLabel):
         body = chip + "".join(parts)
         self._has_bg = bool(parts or show_chip)
         self.label.setStyleSheet(f"QLabel{{background:transparent;color:white;font-size:{fp}px;"
-                                 f"padding:10px 18px;border:none}}")
+                                 f"padding:10px 18px 10px {self.GRIP + 10}px;border:none}}")
         self.label.setText(body)
         # word-wrapped labels don't report their height to adjustSize(); size it explicitly
-        self.setFixedHeight(max(1, self.heightForWidth(self.width())))
+        h = max(1, self.heightForWidth(self.width()))
+        if h != self.height():
+            self.setFixedHeight(h)
+            self.place()                   # keep the bottom edge in place; grip follows the height
 
 
 def tray_icon() -> QIcon:
@@ -271,6 +345,9 @@ class App:
         self.conf = load_conf()
         self.model = CaptionModel(max_lines=int(self.conf.get("max_lines", 2)))
         self.bar = CaptionBar(self.conf, self.model)
+        self.tracker = WindowTracker()
+        self.tracker.changed.connect(self.bar.set_dock)
+        self.qapp.aboutToQuit.connect(self.tracker.stop)
         self.client = Client(f"ws://127.0.0.1:{port}/events", self.on_event, self.on_connected)
         self.sources: dict = {}
         self.tray = QSystemTrayIcon(tray_icon())
@@ -296,6 +373,10 @@ class App:
             return
         if self.model.on_event(m):
             self.bar.schedule()
+        if m.get("type") == "feeds":                 # dock to the window of the attached app
+            remote = [f for f in m.get("feeds", []) if not f.get("local")]
+            f = remote[-1] if remote else {}
+            self.tracker.follow(f.get("pid"), f.get("app", ""))
 
     def ui(self, action: str) -> None:
         if action == "toggle":

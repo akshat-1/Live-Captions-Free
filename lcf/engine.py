@@ -314,9 +314,15 @@ class Engine:
 
     def feeds(self) -> list[dict]:
         with self._lock:
-            return [{"stream_id": sid, "label": st.source.label, "local": st.local,
-                     "state": "paused" if st.paused else st.state, "detaching": st.detaching}
-                    for sid, st in self.streams.items()]
+            out = []
+            for sid, st in self.streams.items():
+                node = getattr(st.source, "node", None)       # PipeWire app feeds know their process
+                out.append({"stream_id": sid, "label": st.source.label, "local": st.local,
+                            "state": "paused" if st.paused else st.state, "detaching": st.detaching,
+                            "pid": getattr(node, "pid", None),
+                            "app": (getattr(node, "binary", "") or getattr(node, "app_name", "")) if node else
+                                   getattr(st.source, "app", "")})
+            return out
 
     def stop(self) -> None:
         self._stop.set()
