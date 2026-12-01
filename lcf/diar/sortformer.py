@@ -163,6 +163,7 @@ class StreamingSortformer:
         self.update_period = spkcache_update_period
         if spkcache_len % self.n_spk:
             raise ValueError("spkcache_len must be a multiple of the speaker count")
+        self.frame_s = FRAME_S
         self.latency_s = (chunk_len + right_context) * FRAME_S
         self.mel = MelFrontend()
         self.step_ms: list[float] = []

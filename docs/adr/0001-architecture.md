@@ -21,8 +21,15 @@ costs ~5 GB on a disk with 13 GB free. ONNX exports of both models exist, so we 
 | Who-spoke-when | `nvidia/diar_streaming_sortformer_4spk-v2.1` (ONNX export) | onnxruntime-gpu 1.32 | GPU | ~620 MB, 90–110 ms per 0.48 s step on a shared GPU |
 | Voice gate | Silero VAD | onnxruntime (CPU EP) | CPU | 0.17 ms per 32 ms frame, 0 VRAM |
 
-* Both GPU users live in **one process** and share the CUDA primary context and one copy of the
-  cuBLAS/cuDNN libraries (no PyTorch + CTranslate2 style double context).
+* ~~Both GPU users live in one process and share one CUDA context.~~ **Revised 2026-12-01:** the
+  first run with *both* models on the GPU crashed: sherpa-onnx bundles its own ONNX Runtime and
+  the diarizer uses the `onnxruntime-gpu` wheel, and two ORT CUDA providers in one process crash
+  whichever loads second (segfault / abseil "Hash table size overflow"). Earlier laptop runs never
+  hit this because the GPU was busy and the speech model ran on the CPU. The diarizer now runs in
+  its **own worker process** (`lcf/diar/worker.py`, `[diar] process = "auto"`: separate when on
+  CUDA), behind the same interface; frames are bit-identical (test). Cost: a second CUDA context;
+  measured total for both processes is in `docs/results.md`. Benefit: a diarizer crash no longer
+  takes the captions down.
 * CUDA 13 + cuDNN 9 libraries are borrowed from the existing PyTorch venv by `dlopen` at start-up
   (`lcf/cuda_libs.py`, `runtime.cuda_lib_dirs`), so nothing is installed twice.
 * Separate venv `.venv-lcf` (~200 MB + sherpa/ORT wheels) keeps the Diffusion venv untouched.
@@ -42,6 +49,7 @@ update 144 (frames of 80 ms) → 1.04 s look-ahead, a step every 0.48 s.
 ### 4. Process / thread topology
 ```
 ffmpeg | pw-record  (child process per feed: a stuck device can't freeze the engine)
+(diarizer model itself runs in a worker process when on the GPU; see decision 1)
    │ raw f32 16 kHz mono
 reader thread ── stamps time.monotonic_ns() ──▶ RingBuffer (30 s, drop-oldest) + StreamTimeline
                                                    │                    │

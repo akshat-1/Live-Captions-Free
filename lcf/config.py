@@ -59,6 +59,7 @@ class DiarCfg(BaseModel):
     max_speakers: int = 4
     num_threads: int = 2
     speech_threshold: float = 0.5
+    process: str = "auto"          # auto | inline | separate (auto: separate when provider = cuda)
 
 
 class FusionCfg(BaseModel):

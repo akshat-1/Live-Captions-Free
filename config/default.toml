@@ -46,6 +46,8 @@ spkcache_update_period = 144
 max_speakers = 4
 num_threads = 2                 # CPU threads for the diarizer (CPU mode / host-side ops)
 speech_threshold = 0.5          # per-speaker probability that counts as "talking"
+process = "auto"                # auto = own worker process when provider is cuda (two ONNX Runtime
+                                # CUDA builds - sherpa's and onnxruntime-gpu - crash in one process)
 
 [fusion]
 wait_after_word_ms = 300        # wait for diarization to cover a word's end + this much

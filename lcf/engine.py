@@ -62,6 +62,7 @@ class ResourceMonitor(threading.Thread):
         super().__init__(name="resmon", daemon=True)
         self.period = period
         self.pid = os.getpid()
+        self.pids: set[int] = {self.pid}         # + helper processes (diarizer worker)
         self.vram_mb = 0.0
         self.peak_vram_mb = 0.0
         self.rss_mb = 0.0
@@ -72,13 +73,13 @@ class ResourceMonitor(threading.Thread):
     def run(self) -> None:
         t0 = time.monotonic()
         while not self._stop.is_set():
-            self.rss_mb = rss_mb()
+            self.rss_mb = rss_mb() + sum(rss_mb(p) for p in self.pids if p != self.pid)
             try:
                 out = subprocess.run(["nvidia-smi", "--query-compute-apps=pid,used_memory",
                                       "--format=csv,noheader,nounits"],
                                      capture_output=True, text=True, timeout=5).stdout
                 v = sum(float(l.split(",")[1]) for l in out.strip().splitlines()
-                        if l.strip() and int(l.split(",")[0]) == self.pid)
+                        if l.strip() and int(l.split(",")[0]) in self.pids)
                 self.vram_mb = v
             except Exception:
                 pass
@@ -93,9 +94,9 @@ class ResourceMonitor(threading.Thread):
         self._stop.set()
 
 
-def rss_mb() -> float:
+def rss_mb(pid: int | None = None) -> float:
     try:
-        with open("/proc/self/status") as f:
+        with open(f"/proc/{pid or 'self'}/status") as f:
             for line in f:
                 if line.startswith("VmRSS:"):
                     return int(line.split()[1]) / 1024
@@ -128,8 +129,13 @@ class Engine:
             vad_factory = lambda: SileroVAD(vpath, v.threshold_on, v.threshold_off, v.preroll_ms,  # noqa: E731
                                             v.hangover_ms, v.min_speech_ms)
         if diar_factory is None and settings.diar.enabled:
-            from lcf.diar.sortformer import build_from_settings as build_diar
-            diar_factory = lambda: build_diar(settings)  # noqa: E731
+            mode = settings.diar.process
+            if mode == "separate" or (mode == "auto" and settings.diar.provider == "cuda"):
+                from lcf.diar.worker import SubprocessDiarizer
+                diar_factory = lambda: SubprocessDiarizer(settings)  # noqa: E731
+            else:
+                from lcf.diar.sortformer import build_from_settings as build_diar
+                diar_factory = lambda: build_diar(settings)  # noqa: E731
 
         self.streams: dict[str, StreamState] = {}
         cap = int(settings.audio.ring_seconds * SR)
@@ -144,6 +150,9 @@ class Engine:
             )
             st.diar_done = st.diar is None
             self.streams[src.stream_id] = st
+        for st in self.streams.values():       # count diarizer worker processes in VRAM / RAM
+            if getattr(st.diar, "pid", None):
+                self.monitor.pids.add(st.diar.pid)
         max_spk = max([getattr(st.diar, "max_speakers", 4) for st in self.streams.values()
                        if st.diar is not None] or [settings.diar.max_speakers])
         self.fusion = Fusion(settings.fusion, max_spk, self._to_sinks, self.clock.seconds)
@@ -394,6 +403,12 @@ class Engine:
             st.state = "stopped"
             self._to_sinks(self.status(st))
         self.monitor.stop()
+        for st in self.streams.values():
+            if hasattr(st.diar, "close"):
+                try:
+                    st.diar.close()
+                except Exception:
+                    log.exception("closing diarizer")
         for s in self.sinks:
             try:
                 s.close()
