@@ -1,0 +1,13 @@
+{
+  "manifest_version": 2,
+  "name": "Live Captions (local)",
+  "version": "0.3.0",
+  "description": "Speaker-labelled live captions for this tab, computed on your own computer by lcf-daemon.",
+  "permissions": ["activeTab", "tabs", "<all_urls>"],
+  "background": { "scripts": ["daemon.js", "background.js"], "persistent": true },
+  "browser_action": { "default_popup": "popup.html", "default_title": "Live captions",
+                      "default_icon": { "32": "icon32.png", "64": "icon64.png" } },
+  "icons": { "48": "icon48.png", "96": "icon96.png" },
+  "commands": { "_execute_browser_action": { "suggested_key": { "default": "Alt+Shift+C" } } },
+  "browser_specific_settings": { "gecko": { "id": "live-captions@lcf.local", "strict_min_version": "115.0" } }
+}

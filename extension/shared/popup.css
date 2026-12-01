@@ -1,0 +1,10 @@
+body { font: 13px system-ui, sans-serif; width: 270px; margin: 12px; color: #111; background: #fff; }
+@media (prefers-color-scheme: dark) { body { color: #eee; background: #1f1f23; } }
+h1 { font-size: 15px; margin: 0 0 6px; }
+button { width: 100%; padding: 8px; font-size: 14px; border-radius: 8px; border: 0; cursor: pointer;
+  background: #2563eb; color: #fff; margin: 6px 0 10px; }
+button.stop { background: #dc2626; }
+button:disabled { background: #9ca3af; cursor: default; }
+.row { display: block; margin: 4px 0; }
+.muted { color: #6b7280; } .small { font-size: 11.5px; }
+#msg.err { color: #dc2626; }

@@ -29,3 +29,34 @@ def test_selectors():
     for sel in ("firefox", "FIRE", "1997", "230", "90"):
         assert app.matches(sel)
     assert not app.matches("zoom")
+
+
+def _node(serial, app, name, state="running"):
+    from lcf.sources.pw_discovery import PwNode
+    return PwNode(node_id=serial, serial=serial, media_class="Stream/Output/Audio", node_name=app,
+                  app_name=app, pid=100, binary=app.lower(), media_name=name, state=state)
+
+
+def test_find_tab_prefers_title_then_only_running_stream():
+    from lcf.sources.pw_discovery import find_tab
+    nodes = [_node(1, "Firefox", "(3) Talk about cats - YouTube", "idle"),
+             _node(2, "Firefox", "AudioStream"),
+             _node(3, "FireDragon", "YouTube")]
+    # exact title (unread-count prefix ignored), even when that stream is idle (paused video)
+    m, _ = find_tab("Talk about cats - YouTube", "Firefox", nodes)
+    assert m.serial == 1
+    # unknown title: the browser's only running stream (Firefox named it "AudioStream")
+    m, _ = find_tab("Team call - Google Meet", "Firefox", nodes)
+    assert m.serial == 2
+    # FireDragon named its stream just "YouTube": weak match, but it's the only running one
+    m, _ = find_tab("Lecture 1 - YouTube", "FireDragon", nodes)
+    assert m.serial == 3
+
+
+def test_find_tab_refuses_to_guess_between_streams():
+    from lcf.sources.pw_discovery import find_tab
+    nodes = [_node(1, "Firefox", "AudioStream"), _node(2, "Firefox", "AudioStream")]
+    m, cands = find_tab("Some page", "Firefox", nodes)
+    assert m is None and {c.serial for c in cands} == {1, 2}
+    m, _ = find_tab("Paused other tab", "Firefox", [_node(5, "Firefox", "Different tab", "idle")])
+    assert m is None
