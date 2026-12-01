@@ -60,3 +60,8 @@ def test_find_tab_refuses_to_guess_between_streams():
     assert m is None and {c.serial for c in cands} == {1, 2}
     m, _ = find_tab("Paused other tab", "Firefox", [_node(5, "Firefox", "Different tab", "idle")])
     assert m is None
+
+
+def test_app_selector_matches_stream_title_too():
+    n = _node(7, "mpv", "lcf-gate3")
+    assert n.matches("lcf-gate3") and n.matches("MPV") and n.matches("7") and not n.matches("vlc")

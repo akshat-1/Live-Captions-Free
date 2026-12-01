@@ -24,12 +24,14 @@ class PwNode:
         return f"{who}: {self.media_name}" if self.media_name else who
 
     def matches(self, selector: str) -> bool:
-        """Selector may be a serial, node id, PID, or (case-insensitive) app / binary / node name."""
+        """Selector may be a serial, node id, PID, or (case-insensitive) part of the app / binary /
+        node name or of the stream title (what `lcf-ctl list` shows after the colon)."""
         s = selector.strip().lower()
         if s.isdigit():
             n = int(s)
             return n in (self.serial, self.node_id) or (self.pid is not None and n == self.pid)
-        return any(s and s in (x or "").lower() for x in (self.app_name, self.binary, self.node_name))
+        return any(s and s in (x or "").lower()
+                   for x in (self.app_name, self.binary, self.node_name, self.media_name))
 
 
 def parse_pw_dump(objects: list[dict]) -> tuple[list[PwNode], dict[str, str]]:

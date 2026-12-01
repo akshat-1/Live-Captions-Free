@@ -69,6 +69,9 @@ def run(port: int, minutes: float, switches: list[dict] | None = None, switch_ev
         last_tick = 0.0
         while time.monotonic() < end:
             now = time.monotonic()
+            if pending is not None and "t_reply" in pending and next_switch is not None and now >= next_switch:
+                log.switches.append(pending)       # no speech on that feed before the next switch
+                pending = None
             if next_switch is not None and now >= next_switch and pending is None and queue:
                 req = queue.pop(0)
                 rid += 1

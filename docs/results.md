@@ -157,6 +157,29 @@ Side finding: on the GPU this setting first appeared to need 3.25 GB. That was t
 arena keeping blocks of every tensor shape; releasing the arena after each step (now the default)
 fits it in a 768 MB cap and cut our own diarizer from 970 to 576 MB, at the same speed.
 
+## Gate 3 — live feeds, overlay (Milestone 3, 2026-12-01, laptop GPU)
+
+Setup: `lcf-daemon` (GPU) + `lcf-overlay` on KDE Wayland. The live feed was a real desktop player
+(mpv, captured per-app through PipeWire = Mode B) playing the 4-speaker meeting ES2004a in a loop
+into a silent virtual output (the user's own YouTube tab was paused: digital silence, correctly no
+captions). Reports: `reports/gate3-20261201-213322.json`, `reports/gate3-20261201-220610.json`.
+
+| Check | Result | Status |
+|---|---|---|
+| 20-minute live session | 20.0 min, 245 caption lines with speaker pills on the desktop bar | ✅ |
+| Peak GPU memory (daemon + diarizer worker) | **2,944 MB** | ✅ (≤ 4,200 MB) |
+| Engine lag | p95 105 ms, max 183 ms | ✅ (< 300 ms) |
+| Lost audio | 0 blocks | ✅ |
+| RAM after the first minute | no growth (peak 2.65 GB) | ✅ |
+| Hot-switching (player → file → player → YouTube tab → player) | **4/4 switches, ≤ 0.04 s** to attached; first words on the new feed median 1.8 s | ✅ (< 1 s) |
+| Switch speed, 5 file switches (CPU daemon) | 0.2 s first, ~12 ms after; one diarizer reused | ✅ |
+| Readable over fullscreen video | the bar is on the layer-shell *overlay* layer (above fullscreen in KWin); **not verified by screenshot**: KWin screen capture returns a blank image whenever a fullscreen window is up | needs a look by eye |
+| Browser extension, in-page captions | built and checked (manifests, file references, JS syntax, tab matching against live PipeWire streams); **not yet run in a browser** | needs the user |
+| Multi-speaker call | not run | needs the user |
+
+Bugs found by these runs and fixed: `--app` now also matches the stream title shown by
+`lcf-ctl list`; the Gate 3 recorder no longer stalls when a switched-to feed is silent.
+
 ## Not yet measured
 * Real-time GPU numbers **while another GPU job is running** (the RTX 3050 was idle for the run above).
 
