@@ -1,4 +1,4 @@
-# Results — Milestones 1–2 (2026-11-30)
+# Results — Milestones 1–2 (2026-11-30, cluster results added 2026-12-01)
 
 Machine: RTX 3050 Laptop 6 GB, 12 threads, 15 GB RAM, KDE Wayland, PipeWire 1.6.8.
 **Important context:** during all of these runs another job (a PyTorch "Diffusion" process) was using
@@ -45,9 +45,80 @@ SPEAKER_04       1       0     265       0
 This run used the INT8 speech model **on the CPU** at max replay speed (the GPU model could not load
 next to the other job), so it measures *accuracy*, not *latency*.
 
+## Gate 2 on the CPU cluster (real time, no GPU) — all checks pass ✅
+
+The laptop GPU was busy, so the real-time latency runs were done on a cluster CPU node
+(Xeon Gold 6248, 16 cores: speech model INT8 on 4 threads, diarizer on 8). The full ES2004a meeting
+(17.5 min) was replayed **at real-time speed**, followed by 3 min of noise + 3 min of music.
+Report: `~/scratch/lcf_runs/rt_vad30/gate2-20261201-001857.json` (cluster).
+
+| Check | Result | Status |
+|---|---|---|
+| First visual feedback ("speaking…" marker or text), p95 | **0.461 s** (median 0.062 s; 61 turn starts, 23 with the marker already showing, 2 missed) | ✅ (≤ 0.5 s) |
+| First *words* after a turn starts (info, not a gate — see ADR §10) | median 0.96 s, p95 1.97 s | info |
+| Speaker-labelled line after the word ends, p95 | **1.637 s** (median 1.52 s, 2,120 words) | ✅ (≤ 1.8 s) |
+| Silence + music | 0 words | ✅ |
+| Word → speaker accuracy | 98.5 % of 1,811 words | ✅ (≥ 85 %) |
+| Engine lag, p95 | 168 ms (max 472 ms) | ✅ (< 300 ms) |
+
+**Voice trigger change.** With the old trigger (speech probability ≥ 0.50), the marker's p95 on a
+5-min excerpt was 0.85 s: every slow case was a quiet or distant speaker whose probability stayed
+≤ 0.5. Lowered to 0.30 open / 0.20 close (`config/default.toml`). Caveat: the music test clip is
+synthetic; if real music or room noise triggers false markers, raise `[vad] threshold_on`.
+
+**Why first words take ~0.9 s.** Measured on the model alone (no engine), the streaming speech
+model shows a turn's first word a median 0.60 s after speech starts (160 ms chunks; 0.62 s with
+80 ms chunks, which also cannot run in real time on CPU: 8 s lag). It skips quiet openings and
+needs most of a word before emitting it. Hence the marker (ADR §10).
+
+## Speaker accuracy on the AMI test set (16 meetings, 4 speakers each)
+
+Every meeting of the standard AMI test set, max-speed replay (accuracy only; trigger 0.50, diarizer
+"low latency" profile). Words with exactly one reference speaker, best one-to-one label mapping.
+
+| Meeting | Words scored | Accuracy | | Meeting | Words scored | Accuracy |
+|---|---|---|---|---|---|---|
+| EN2002a | 3,724 | 97.3 % | | IS1009a | 1,366 | **72.5 %** ❌ |
+| EN2002b | 3,229 | 98.3 % | | IS1009b | 4,683 | 98.8 % |
+| EN2002c | 6,385 | 88.4 % | | IS1009c | 3,711 | **71.9 %** ❌ |
+| EN2002d | 3,962 | 99.1 % | | IS1009d | 3,517 | 93.5 % |
+| ES2004a | 1,785 | 99.6 % | | TS3003a | 1,901 | 98.6 % |
+| ES2004b | 5,129 | 94.7 % | | TS3003b | 3,812 | 99.6 % |
+| ES2004c | 5,251 | 99.6 % | | TS3003c | 3,763 | 86.7 % |
+| ES2004d | 3,812 | 95.9 % | | TS3003d | 3,656 | 96.4 % |
+
+**All 16: 93.7 % word-weighted (59,686 words), mean 93.2 %; 14 of 16 meetings ≥ 85 %.**
+
+The two failures share the same four (female) speakers. In IS1009c one speaker is split over three
+labels and partly merged with another. Diarizer-only tests on IS1009a show it is not a port bug
+(the same model with 10–30 s look-ahead: 94.8–95.5 %) — see the sweep below.
+
+**Bug found and fixed on the way:** an earlier cluster run scored ES2004a at 44.8 % because, in
+max-speed replays, fusion "guessed" speakers (2,102 of 2,106 words) instead of waiting for the
+slower CPU diarizer. Replays now wait; guessed lines are re-checked for 60 s; reports show a
+`guess%` column (≤ 0.1 % above).
+
+### Diarizer memory sweep (diarizer only, 80 ms frames, single-speaker frames)
+Same 1.04 s look-ahead (so the same caption latency), different speaker memory. `cluster/diar_profiles.py`.
+
+| Setting (frames of 80 ms) | IS1009a | IS1009c | ES2004b | TS3003a | CPU cost |
+|---|---|---|---|---|---|
+| **ours**: FIFO 188, cache 188, update 144 | 72.2 % | 79.4 % | 97.1 % | 98.0 % | 1× |
+| cache 376 | 90.8 % | 77.7 % | 98.0 % | 96.7 % | ~1.8× |
+| FIFO 376 | 91.1 % | 66.9 % | 99.6 % | 98.7 % | ~1.8× |
+| update every 48 | 90.7 % | 66.2 % | 93.1 % | 98.5 % | ~1.2× |
+| FIFO 376 + cache 376 | **92.9 %** | **94.4 %** | **99.4 %** | 97.9 % | ~2.8× |
+| look-ahead 1.52 s (adds ~0.5 s latency) | 79.1 % | 94.9 % | — | 98.3 % | ~1× |
+
+Single changes swing a meeting by ±15 points in either direction, so four meetings are too few to
+tune on. Only "FIFO 376 + cache 376" helps everywhere, but it costs ~2.8× the diarizer compute: too
+slow for real time on the cluster CPUs, likely fine on the laptop GPU (~0.1 s per 0.48 s step today).
+**Decision: default unchanged.** Next: run that setting over all 16 meetings and, once the GPU is
+free, check its real-time cost; if both hold, make it the GPU default.
+
 ## Not yet measured (blocked by the GPU being busy)
-* **First-caption latency (≤ 0.5 s)** and **speaker-labelled latency (≤ 1.8 s)** need a real-time
-  replay with the FP16 speech model on the GPU. The CPU path is too slow for real time on this
+* **Latency on the laptop GPU** (measured above on cluster CPUs only): a real-time replay with the FP16
+  speech model on the RTX 3050. The CPU path is too slow for real time on this
   laptop (0.73–0.96 s of compute per 1 s of audio at 4 threads, even when the machine is idle).
 * **Peak VRAM of the full GPU configuration** (budget 4.2 GB; estimate ≈ 2.5–3 GB).
 * Run when the GPU is free:
