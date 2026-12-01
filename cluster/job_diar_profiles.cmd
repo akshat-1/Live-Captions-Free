@@ -2,7 +2,7 @@
 #PBS -N lcf_dprof
 #PBS -o lcf_dprof.log
 #PBS -e lcf_dprof.err
-#PBS -l walltime=04:00:00
+#PBS -l walltime=08:00:00
 #PBS -l select=1:ncpus=8:mem=16gb
 set -euo pipefail
 ROOT="$HOME/scratch"; ENV="$ROOT/lcf_env"; DATA="$ROOT/lcf_data"

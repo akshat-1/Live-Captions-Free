@@ -1,7 +1,7 @@
 """Diarizer-only comparison of streaming profiles (frame level, 80 ms frames).
 For frames where the reference has exactly one speaker AND the diarizer has exactly one, report
 the share attributed correctly under the best one-to-one label mapping; also missed speech.
-Usage: [DIAR_SET=sweep] python cluster/diar_profiles.py MEETING [MEETING...]   (files in ~/scratch/lcf_data)"""
+Usage: [DIAR_SET=sweep|pair] python cluster/diar_profiles.py MEETING [MEETING...]   (files in ~/scratch/lcf_data)"""
 import itertools
 import os
 import subprocess
@@ -28,8 +28,8 @@ SWEEP = {
     "low c376+f376": (6, 7, 376, 376, 144),
     "rc13_1.52s": (6, 13, 188, 188, 144),
 }
-if os.environ.get("DIAR_SET") == "sweep":
-    PROFILES = SWEEP
+PAIR = {k: SWEEP[k] for k in ("low (ours)", "low c376+f376")}
+PROFILES = {"sweep": SWEEP, "pair": PAIR}.get(os.environ.get("DIAR_SET", ""), PROFILES)
 S = load_settings()
 D = os.path.expanduser("~/scratch/lcf_data")
 model = str(S.runtime.models_path / S.models["diar"]["sortformer"]["file"])
