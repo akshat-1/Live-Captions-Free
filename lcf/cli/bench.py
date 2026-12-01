@@ -68,7 +68,15 @@ def main(argv: list[str] | None = None) -> None:
     sc.add_argument("--rttm", required=True)
     sc.add_argument("--start", type=float)
 
-    for sp in (g1, g2, sc):
+    lv = sub.add_parser("live", help="Gate 3: record a live session on a running lcf-daemon")
+    lv.add_argument("--minutes", type=float, default=20.0)
+    lv.add_argument("--port", type=int)
+    lv.add_argument("--switch", action="append", default=[], metavar="KIND:TARGET",
+                    help="hot-switch to these feeds in turn, e.g. app:firedragon file:clip.wav "
+                         "url:rtsp://... tab:'Title' (repeatable)")
+    lv.add_argument("--switch-every", type=float, default=60.0, help="seconds between switches")
+
+    for sp in (g1, g2, sc, lv):
         sp.add_argument("--config", help="TOML overriding config/default.toml")
         sp.add_argument("--out", default="reports")
         sp.add_argument("-v", "--verbose", action="store_true")
@@ -133,6 +141,35 @@ def main(argv: list[str] | None = None) -> None:
         M.dump(report, out / f"gate2-{stamp}.json")
         ok = table("Gate 2 — captions with speakers", gates.gate2_verdict(clip, sil_words, info))
         print(f"report: {out / f'gate2-{stamp}.json'}  log: {log}")
+        raise SystemExit(0 if ok else 1)
+
+    if a.cmd == "live":
+        from lcf.bench import live
+        s = load_settings(a.config)
+        sw = []
+        for spec in a.switch:
+            kind, _, target = spec.partition(":")
+            key = {"app": "target", "file": "path", "url": "url", "tab": "title"}.get(kind)
+            if key is None:
+                raise SystemExit(f"bad --switch {spec!r}: use app:, file:, url: or tab:")
+            if kind == "file":
+                target = str(Path(target).resolve())
+            sw.append({"kind": kind, key: target})
+        print(f"recording {a.minutes:g} min from lcf-daemon"
+              + (f", switching feeds {len(sw)} times" if sw else "") + " ... (Ctrl+C stops early)")
+        def tick(L):
+            print(f"  {(time.monotonic() - L.t0) / 60:5.1f} min  vram {L.vram[-1] if L.vram else 0:.0f} MB  "
+                  f"lag {L.lag[-1] if L.lag else 0:.0f} ms  lines {len(L.commits)}", flush=True)
+        try:
+            log = live.run(a.port or s.server.port, a.minutes, sw, a.switch_every, on_tick=tick)
+        except KeyboardInterrupt:
+            raise SystemExit("stopped")
+        rows = live.gate3_rows(log, s.runtime.vram_limit_mb, a.minutes)
+        ok = table("Gate 3 — live feeds", rows)
+        rep = out / f"gate3-{stamp}.json"
+        M.dump({"rows": rows, "switches": log.switches, "feeds": log.feeds_seen,
+                "vram": log.vram, "rss": log.rss, "lag": log.lag}, rep)
+        print(f"report: {rep}")
         raise SystemExit(0 if ok else 1)
 
     if a.cmd == "score":

@@ -40,6 +40,35 @@ lcf-engine --file talk.mp4 --speed 0 --plain         # as fast as possible, plai
 Every session is logged as JSON lines in `logs/` (event format: `lcf/events.py`, version `lcf.v1`).
 Useful flags: `--asr-device cpu`, `--diar-device cpu`, `--no-diar`, `--config my.toml`.
 
+## Live captions on the desktop (Milestone 3)
+```bash
+lcf-daemon                     # 1. background service: loads the models once, ws://127.0.0.1:8765
+lcf-overlay                    # 2. floating caption bar (click-through, stays above fullscreen video)
+lcf-ctl install-shortcuts      # 3. once: KDE keys Meta+Ctrl+C show/hide, +P pause, +U unlock to move
+```
+Then pick a feed from the overlay's tray icon (right-click → *Attach / switch to*), or:
+```bash
+lcf-ctl list                               # apps playing audio, mics, attached feeds
+lcf-ctl attach --app firedragon            # switch captions to an app (no model reload, < 1 s)
+lcf-ctl attach --mic --keep                # add your microphone as "You" (for calls)
+lcf-ctl attach --url https://…/live.m3u8   # or --file talk.mp4
+lcf-ctl pause | resume | detach
+lcf-ctl export --format srt -o talk.srt    # md | srt | vtt; every session is saved in SQLite
+lcf-ctl sessions                           # saved sessions
+```
+**Browser extension** (`extension/`): build with `python3 extension/build.py`, then
+* Firefox / FireDragon / LibreWolf: `about:debugging` → *This Firefox* → *Load Temporary Add-on* →
+  `extension/dist/firefox/manifest.json`.
+* Chrome: `chrome://extensions` → *Developer mode* → *Load unpacked* → `extension/dist/chrome`.
+
+Click the toolbar icon (or Alt+Shift+C) → *Caption this tab*. Captions also appear **inside the
+page**, including in fullscreen video. In Firefox-family browsers the audio is taken from the tab's
+own PipeWire stream; in Chrome via `tabCapture` (the tab stays audible).
+
+The overlay can be moved: tray → *Unlock*, drag it, scroll to change the text size, press L to lock.
+If KDE's "Rounded Corners" effect draws an outline around the bar, add `lcf-overlay` to that
+effect's exclusions.
+
 ## Tests and milestone gates
 ```bash
 .venv-lcf/bin/python -m pytest                      # unit + smoke tests
@@ -47,6 +76,8 @@ lcf-bench ingest --minutes 10 --file testdata/ES2004a.Mix-Headset.wav --app fire
 lcf-bench ingest --isolation                         # Gate 1: other apps' sounds never leak in
 lcf-bench asr-diar --clip testdata/ES2004a.Mix-Headset.wav --rttm testdata/ES2004a.rttm \
     --start 240 --duration 300 --silence testdata/silence_music.wav                  # Gate 2
+lcf-bench live --minutes 20                          # Gate 3: record a live session on lcf-daemon
+lcf-bench live --minutes 6 --switch app:firedragon --switch file:talk.mp4 --switch app:zoom
 ```
 Test audio: see [`testdata/README.md`](testdata/README.md). Results so far: [`docs/results.md`](docs/results.md).
 
@@ -57,7 +88,11 @@ lcf/vad/       Silero voice gate (pre-roll, hangover)
 lcf/asr/       streaming speech-to-text adapters (one per model family)
 lcf/diar/      streaming Sortformer + incremental features
 lcf/fusion/    word↔speaker alignment, anti-flicker, Tentative/Commit/Relabel
-lcf/sinks/     terminal view, JSONL log
+lcf/sinks/     terminal view, JSONL log, SQLite sessions
+lcf/server/    lcf-daemon: WebSocket service, feed switching, browser audio input
+lcf/overlay/   floating caption bar (PySide6, Wayland layer-shell)
+lcf/export.py  Markdown / SRT / VTT export
 lcf/bench/     metrics + gate runners
+extension/     browser extension (Firefox family + Chrome), in-page captions
 config/        default.toml (all tunables), models.toml (language → model)
 ```
