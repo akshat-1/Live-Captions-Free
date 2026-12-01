@@ -229,6 +229,16 @@ class Daemon:
             return True
         if op == "status":
             return self.status()
+        if op == "export":            # {"format": "md|srt|vtt", "session": "current|last|<id>"}
+            from lcf.export import export
+            sess = req.get("session", "current")
+            if sess == "current":
+                if self.sqlite is None:
+                    raise ValueError("this daemon is not saving sessions (--no-save)")
+                self.sqlite.sync()
+                sess = self.sqlite.session_id
+            return {"text": export(self.s.server.sessions_db, req.get("format", "md"), sess,
+                                   req.get("stream_id")), "session_id": sess}
         raise ValueError(f"unknown op {op!r}")
 
     # ---- websocket ----------------------------------------------------------------------------

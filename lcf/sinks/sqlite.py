@@ -90,6 +90,12 @@ class SqliteSink:
             except queue.Full:
                 log.error("session writer is stuck; dropping %s", ev.type)
 
+    def sync(self, timeout: float = 5.0) -> None:
+        """Wait until everything emitted so far is on disk (for exports of a live session)."""
+        done = threading.Event()
+        self._q.put(done)
+        done.wait(timeout)
+
     def close(self) -> None:
         if self._closed:
             return
@@ -112,7 +118,11 @@ class SqliteSink:
             if None in batch:
                 stop = True
                 batch = [e for e in batch if e is not None]
+            marks = [e for e in batch if isinstance(e, threading.Event)]
+            batch = [e for e in batch if not isinstance(e, threading.Event)]
             if not batch:
+                for m in marks:
+                    m.set()
                 continue
             try:
                 for ev in batch:
@@ -120,6 +130,8 @@ class SqliteSink:
                 db.commit()
             except Exception:
                 log.exception("session writer failed")
+            for m in marks:
+                m.set()
         db.execute("UPDATE sessions SET ended_at = ? WHERE id = ?", (time.time(), self.session_id))
         now = self._clock()
         db.execute("UPDATE feeds SET detached_at = ? WHERE session_id = ? AND detached_at IS NULL",

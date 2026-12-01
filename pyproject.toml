@@ -25,6 +25,7 @@ lcf-bench = "lcf.cli.bench:main"
 lcf-models = "lcf.cli.models:main"
 lcf-daemon = "lcf.cli.daemon:main"
 lcf-ctl = "lcf.cli.ctl:main"
+lcf-overlay = "lcf.cli.overlay:main"
 
 [build-system]
 requires = ["setuptools>=68"]
