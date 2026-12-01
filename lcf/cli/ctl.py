@@ -7,6 +7,8 @@
   lcf-ctl status | watch             watch prints committed caption lines
   lcf-ctl export [--format md|srt|vtt] [--session last] [-o FILE]
   lcf-ctl sessions
+  lcf-ctl install-shortcuts          KDE global shortcuts: Meta+Ctrl+C show/hide captions,
+                                     Meta+Ctrl+P pause/resume, Meta+Ctrl+U unlock to move the bar
 """
 from __future__ import annotations
 
@@ -63,7 +65,11 @@ def main(argv: list[str] | None = None) -> None:
     ex.add_argument("--feed", help="only this stream (times relative to when it was attached)")
     ex.add_argument("-o", "--output")
     sub.add_parser("sessions")
+    sh = sub.add_parser("install-shortcuts")
+    sh.add_argument("--remove", action="store_true")
     a = p.parse_args(argv)
+    if a.cmd == "install-shortcuts":
+        return install_shortcuts(a.remove)
 
     from lcf.config import load_settings
     s = load_settings()
@@ -129,11 +135,52 @@ def main(argv: list[str] | None = None) -> None:
         req = {"op": "detach", "stream_id": a.stream_id}
     elif a.cmd in ("pause", "resume"):
         req = {"op": a.cmd, "stream_id": a.stream_id}
+        if a.cmd == "pause" and a.stream_id == "toggle":       # one key for both
+            feeds = call(port, {"op": "status"})["feeds"]
+            paused = any(f["state"] == "paused" for f in feeds)
+            req = {"op": "resume" if paused else "pause"}
     elif a.cmd == "overlay":
         req = {"op": "ui", "action": a.action}
     else:
         req = {"op": "status"}
     print(json.dumps(call(port, req), indent=2))
+
+
+SHORTCUTS = [   # (file id, name, lcf-ctl args, default key) - keys checked free on KDE Plasma 6
+    ("lcf-captions-toggle", "Live captions: show / hide", "overlay toggle", "Meta+Ctrl+C"),
+    ("lcf-captions-pause", "Live captions: pause / resume", "pause toggle", "Meta+Ctrl+P"),
+    ("lcf-captions-unlock", "Live captions: unlock bar to move", "overlay unlock", "Meta+Ctrl+U"),
+]
+
+
+def install_shortcuts(remove: bool = False) -> None:
+    """KDE picks up global shortcuts from .desktop files carrying X-KDE-Shortcuts (like Konsole's
+    Ctrl+Alt+T). On Wayland an app cannot grab keys itself, so this is the supported route;
+    keys can be changed later in System Settings -> Keyboard -> Shortcuts."""
+    import os
+    import shutil
+    import subprocess
+    from pathlib import Path
+    apps = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "applications"
+    exe = shutil.which("lcf-ctl") or str(Path(sys.executable).with_name("lcf-ctl"))
+    for fid, name, args, key in SHORTCUTS:
+        f = apps / f"{fid}.desktop"
+        if remove:
+            f.unlink(missing_ok=True)
+            continue
+        apps.mkdir(parents=True, exist_ok=True)
+        f.write_text("[Desktop Entry]\nType=Application\n"
+                     f"Name={name}\nExec={exe} {args}\nIcon=media-view-subtitles-symbolic\n"
+                     "NoDisplay=true\nTerminal=false\nX-KDE-GlobalAccel-CommandShortcut=true\n"
+                     f"X-KDE-Shortcuts={key}\n")
+        print(("removed " if remove else f"{key:12s} ") + name)
+    for tool in ("kbuildsycoca6", "kbuildsycoca5"):
+        if shutil.which(tool):
+            subprocess.run([tool], capture_output=True)
+            break
+    if not remove:
+        print("If a key does not work, set it in System Settings -> Keyboard -> Shortcuts "
+              "(search 'Live captions').")
 
 
 if __name__ == "__main__":
