@@ -50,6 +50,8 @@ def main(argv: list[str] | None = None) -> None:
     else:
         sinks.append(ConsoleSink())
     eng = Engine(settings, build_sources(a), sinks)
+    for n in eng.notices:
+        print(f"note: {n}", flush=True)
     eng.run(max_seconds=a.max_seconds)
     print(f"\nsession log: {jsonl.path}")
     if eng.errors:

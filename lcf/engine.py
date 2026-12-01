@@ -105,6 +105,70 @@ def rss_mb(pid: int | None = None) -> float:
     return 0.0
 
 
+# Measured GPU memory per model (docs/results.md, 2026-12-01), with a little headroom.
+ASR_GPU_MB = 2500
+DIAR_GPU_MB = 700
+
+
+def gpu_free_mb() -> tuple[float, list[str]] | None:
+    """(free MB on GPU 0, names of other GPU processes) or None if nvidia-smi is unavailable."""
+    try:
+        free = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+                              capture_output=True, text=True, timeout=5).stdout.split()
+        apps = subprocess.run(["nvidia-smi", "--query-compute-apps=pid,process_name,used_memory",
+                               "--format=csv,noheader,nounits"],
+                              capture_output=True, text=True, timeout=5).stdout
+        users = []
+        for line in apps.strip().splitlines():
+            pid, name, mb = [x.strip() for x in line.split(",")]
+            if int(pid) != os.getpid() and float(mb) >= 100:
+                users.append(f"{os.path.basename(name)} (pid {pid}, {float(mb):.0f} MB)")
+        return float(free[0]), users
+    except Exception:
+        return None
+
+
+def fit_to_gpu(settings: Settings, notices: list[str]) -> Settings:
+    """Move models to the CPU if the GPU does not have room for them (another app may be using it),
+    instead of failing deep inside ONNX Runtime with an allocation error."""
+    want_asr = settings.asr.provider == "cuda"
+    want_diar = settings.diar.enabled and settings.diar.provider == "cuda"
+    if not (want_asr or want_diar):
+        return settings
+    info = gpu_free_mb()
+    if info is None:
+        return settings
+    free, users = info
+    need = ASR_GPU_MB * want_asr + DIAR_GPU_MB * want_diar
+    if free >= need:
+        return settings
+    s = settings.model_copy(deep=True)
+    moved = []
+    if want_asr and free < ASR_GPU_MB:
+        s.asr.provider = "cpu"
+        s.asr.num_threads = max(s.asr.num_threads, 4)
+        moved.append("speech model")
+        free_left = free
+    else:
+        free_left = free - ASR_GPU_MB * want_asr
+    if want_diar and free_left < DIAR_GPU_MB:
+        s.diar.provider = "cpu"
+        moved.append("diarizer")
+    who = f" Using the GPU: {', '.join(users)}." if users else ""
+    lag = " Captions may lag behind on the CPU." if "speech model" in moved else ""
+    notices.append(f"only {free:.0f} MB GPU memory free (need ~{need} MB): running the {' and '.join(moved)} "
+                   f"on the CPU.{who}{lag} Free the GPU and restart for full speed.")
+    log.warning(notices[-1])
+    return s
+
+
+def _short(e: Exception) -> str:
+    msg = str(e).strip().splitlines()
+    tail = [m for m in msg if m.strip()]
+    text = tail[-1] if tail else type(e).__name__
+    return "out of GPU memory" if "allocate" in text.lower() or "memory" in text.lower() else text[:120]
+
+
 class Engine:
     def __init__(self, settings: Settings, sources: list[AudioVideoSource],
                  sinks: list[CaptionEventSink], asr=None, diar_factory: Callable | None = None,
@@ -117,10 +181,11 @@ class Engine:
         self.monitor = ResourceMonitor()
         self.errors: list[str] = []
 
+        self.notices: list[str] = []         # device fallbacks etc., shown to the user by the CLI
         cuda_libs.preload(settings.runtime.cuda_lib_dirs)
         if asr is None:
-            from lcf.asr.sherpa_transducer import build_from_settings as build_asr
-            asr = build_asr(settings)
+            settings = self.s = fit_to_gpu(settings, self.notices)
+            asr = self._build_asr(settings)
         self.asr = asr
         if vad_factory is None:
             from lcf.vad.silero import SileroVAD
@@ -131,8 +196,7 @@ class Engine:
         if diar_factory is None and settings.diar.enabled:
             mode = settings.diar.process
             if mode == "separate" or (mode == "auto" and settings.diar.provider == "cuda"):
-                from lcf.diar.worker import SubprocessDiarizer
-                diar_factory = lambda: SubprocessDiarizer(settings)  # noqa: E731
+                diar_factory = lambda: self._build_gpu_diar(settings)  # noqa: E731
             else:
                 from lcf.diar.sortformer import build_from_settings as build_diar
                 diar_factory = lambda: build_diar(settings)  # noqa: E731
@@ -160,6 +224,29 @@ class Engine:
             self.fusion.stream(sid, local=st.local, allow_guess=st.source.realtime)
 
     # ---- capture callbacks (source threads) ------------------------------------------------
+    def _build_asr(self, settings: Settings):
+        from lcf.asr.sherpa_transducer import build_from_settings as build_asr
+        try:
+            return build_asr(settings)
+        except RuntimeError as e:
+            if settings.asr.provider != "cuda":
+                raise
+            self.notices.append(f"speech model could not load on the GPU ({_short(e)}); using the CPU "
+                                f"instead - captions may lag. Free GPU memory and restart for real time.")
+            settings.asr.provider = "cpu"
+            settings.asr.num_threads = max(settings.asr.num_threads, 4)
+            return build_asr(settings)
+
+    def _build_gpu_diar(self, settings: Settings):
+        from lcf.diar.worker import SubprocessDiarizer
+        try:
+            return SubprocessDiarizer(settings)
+        except RuntimeError as e:
+            from lcf.diar.sortformer import build_from_settings as build_diar
+            self.notices.append(f"diarizer could not start on the GPU ({_short(e)}); using the CPU.")
+            settings.diar.provider = "cpu"
+            return build_diar(settings)
+
     def _on_block(self, st: StreamState, b: AudioBlock) -> None:
         if not st.source.realtime:
             # max-speed replay: wait for the slowest reader instead of overwriting unread audio
