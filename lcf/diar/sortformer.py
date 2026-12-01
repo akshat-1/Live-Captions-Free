@@ -153,6 +153,13 @@ class StreamingSortformer:
             }))
         self.sess = ort.InferenceSession(model_path, so, providers=providers)
         self.provider_in_use = self.sess.get_providers()[0]
+        # The FIFO / speaker cache grow step by step, so every run has new tensor shapes and the CUDA
+        # arena keeps all the odd-sized blocks: the larger cache setting grew to 3.25 GB this way.
+        # Releasing the arena after each run keeps it small at no measurable speed cost
+        # (measured 2026-12-01: same 114 ms/step; fits a 768 MB cap instead of > 2 GB).
+        self._run_opts = ort.RunOptions()
+        if self.provider_in_use == "CUDAExecutionProvider":
+            self._run_opts.add_run_config_entry("memory.enable_memory_arena_shrinkage", "gpu:0")
         outs = {o.name for o in self.sess.get_outputs()}
         if "spkcache_fifo_chunk_preds" not in outs:
             raise ValueError("expected a Sortformer v2.x streaming export (spkcache_fifo_chunk_preds)")
@@ -232,7 +239,7 @@ class StreamingSortformer:
             "spkcache_lengths": np.array([spk_n], np.int64),
             "fifo": self.fifo[None],
             "fifo_lengths": np.array([fifo_n], np.int64),
-        })
+        }, self._run_opts)
         self.step_ms.append((time.perf_counter() - t) * 1000)
         if len(self.step_ms) > 2000:
             self.step_ms = self.step_ms[-1000:]

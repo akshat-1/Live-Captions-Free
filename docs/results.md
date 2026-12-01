@@ -59,6 +59,7 @@ Report: `reports/gpu_rt/gate2-20261201-110943.json`.
 | Word → speaker accuracy | **99.1 %** of 1,837 words | ✅ (≥ 85 %) |
 | Engine lag | p95 54 ms, max 124 ms | ✅ (< 300 ms) |
 | Peak GPU memory (both processes) | **3,278 MB** (speech 2,308 + diarizer worker 970) | ✅ (≤ 4,200 MB) |
+| … after the arena-shrinkage fix (2-min re-run, same checks pass) | **2,942 MB** (diarizer worker 970 → 576 MB) | ✅ |
 | Lost audio | 0 blocks | ✅ |
 | Diarizer step | p95 67 ms per 0.48 s step | info |
 | Peak RAM (both processes) | 2,884 MB | ⚠ above the plan's 1.5 GB target (not a gate) |
