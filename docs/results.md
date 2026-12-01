@@ -1,9 +1,8 @@
 # Results — Milestones 1–2 (2026-11-30, cluster results added 2026-12-01)
 
 Machine: RTX 3050 Laptop 6 GB, 12 threads, 15 GB RAM, KDE Wayland, PipeWire 1.6.8.
-**Important context:** during all of these runs another job (a PyTorch "Diffusion" process) was using
-2.7–3.8 GB of GPU memory at ~96% GPU utilisation, and the CPU was often loaded. That job was left
-alone; it blocked the GPU speech-to-text model from loading (see "Not yet measured").
+**Context:** the first laptop runs (Gate 1, first Gate 2 table) were made while another PyTorch job used
+2.7–3.8 GB of GPU memory; the GPU Gate 2 run (2026-12-01) was made with the GPU otherwise idle.
 
 ## Gate 1 — getting audio in reliably ✅ (all checks pass)
 
@@ -44,6 +43,28 @@ SPEAKER_04       1       0     265       0
 ```
 This run used the INT8 speech model **on the CPU** at max replay speed (the GPU model could not load
 next to the other job), so it measures *accuracy*, not *latency*.
+
+## Gate 2 on the laptop GPU (RTX 3050 6 GB, real time) — all checks pass ✅
+
+Full ES2004a (17.5 min) replayed at real-time speed + 3 min noise + 3 min music. Speech model FP16
+and diarizer both on the GPU (diarizer in its own worker process — ADR §1). GPU otherwise idle.
+Report: `reports/gpu_rt/gate2-20261201-110943.json`.
+
+| Check | Result | Status |
+|---|---|---|
+| First visual feedback ("speaking…" marker or text), p95 | **0.461 s** (median 0.071 s; 61 turn starts, 20 with the marker already showing, 2 missed) | ✅ (≤ 0.5 s) |
+| First *words* after a turn starts (info) | median 0.95 s, p95 1.58 s | info |
+| Speaker-labelled line after the word ends, p95 | **1.474 s** (median 1.24 s, 2,163 words) | ✅ (≤ 1.8 s) |
+| Silence + music | 0 words | ✅ |
+| Word → speaker accuracy | **99.1 %** of 1,837 words | ✅ (≥ 85 %) |
+| Engine lag | p95 54 ms, max 124 ms | ✅ (< 300 ms) |
+| Peak GPU memory (both processes) | **3,278 MB** (speech 2,308 + diarizer worker 970) | ✅ (≤ 4,200 MB) |
+| Lost audio | 0 blocks | ✅ |
+| Diarizer step | p95 67 ms per 0.48 s step | info |
+| Peak RAM (both processes) | 2,884 MB | ⚠ above the plan's 1.5 GB target (not a gate) |
+
+RAM is mostly ONNX Runtime host-side buffers for the 0.6 B speech model; trimming it is a Milestone 4
+item (e.g. arena settings, or the smaller CPU fallback model).
 
 ## Gate 2 on the CPU cluster (real time, no GPU) — all checks pass ✅
 
@@ -116,16 +137,9 @@ slow for real time on the cluster CPUs, likely fine on the laptop GPU (~0.1 s pe
 **Decision: default unchanged.** Next: run that setting over all 16 meetings and, once the GPU is
 free, check its real-time cost; if both hold, make it the GPU default.
 
-## Not yet measured (blocked by the GPU being busy)
-* **Latency on the laptop GPU** (measured above on cluster CPUs only): a real-time replay with the FP16
-  speech model on the RTX 3050. The CPU path is too slow for real time on this
-  laptop (0.73–0.96 s of compute per 1 s of audio at 4 threads, even when the machine is idle).
-* **Peak VRAM of the full GPU configuration** (budget 4.2 GB; estimate ≈ 2.5–3 GB).
-* Run when the GPU is free:
-  ```bash
-  lcf-bench asr-diar --clip testdata/ES2004a.Mix-Headset.wav --rttm testdata/ES2004a.rttm \
-      --start 240 --duration 300 --silence testdata/silence_music.wav
-  ```
+## Not yet measured
+* Real-time GPU numbers **while another GPU job is running** (the RTX 3050 was idle for the run above).
+* The larger-memory diarizer setting ("FIFO 376 + cache 376") on all 16 meetings — running on the cluster.
 
 ## Things learned
 * INT8 transducer models don't run on ONNX Runtime's CUDA provider (they fall back to CPU). The GPU
