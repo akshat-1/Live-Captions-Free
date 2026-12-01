@@ -52,6 +52,8 @@ class StreamState:
     dropped_samples: int = 0
     asr_done: bool = False
     diar_done: bool = False
+    detaching: bool = False            # detach requested: finish this stream, then remove it
+    paused: bool = False               # audio is dropped while paused (models keep running)
     speech_onsets: list[float] = field(default_factory=list)   # VAD gate-open times (for reports)
 
 
@@ -170,10 +172,20 @@ def _short(e: Exception) -> str:
 
 
 class Engine:
+    """Captioning engine. Feeds can be attached / detached / paused while it runs (hot-switching):
+    the models are created once; a new feed gets a fresh ring buffer and clock mapping and reuses
+    an idle diarizer (its state reset). With persistent=True, run() keeps going with no feeds
+    (daemon mode) until stop(); otherwise it ends when every feed has finished (files, tests)."""
+
     def __init__(self, settings: Settings, sources: list[AudioVideoSource],
                  sinks: list[CaptionEventSink], asr=None, diar_factory: Callable | None = None,
-                 vad_factory: Callable | None = None) -> None:
+                 vad_factory: Callable | None = None, persistent: bool = False) -> None:
         self.s = settings
+        self.persistent = persistent
+        self._lock = threading.RLock()        # guards self.streams and the diarizer pool
+        self._running = False
+        self._diar_pool: list = []
+        self._sid_counts: dict[str, int] = {}
         self.clock = SessionClock()
         self.sinks = sinks
         self._stop = threading.Event()
@@ -201,27 +213,100 @@ class Engine:
                 from lcf.diar.sortformer import build_from_settings as build_diar
                 diar_factory = lambda: build_diar(settings)  # noqa: E731
 
+        self._vad_factory, self._diar_factory = vad_factory, diar_factory
         self.streams: dict[str, StreamState] = {}
-        cap = int(settings.audio.ring_seconds * SR)
-        for src in sources:
-            local = src.channel == "local"
-            st = StreamState(
-                source=src, ring=RingBuffer(cap),
-                timeline=StreamTimeline(self.clock, SR, settings.audio.max_drift_ms / 1000,
-                                        settings.audio.drift_window_s, realtime=src.realtime),
-                vad=vad_factory(), local=local,
-                diar=diar_factory() if (diar_factory and not local) else None,
-            )
-            st.diar_done = st.diar is None
-            self.streams[src.stream_id] = st
-        for st in self.streams.values():       # count diarizer worker processes in VRAM / RAM
-            if getattr(st.diar, "pid", None):
-                self.monitor.pids.add(st.diar.pid)
-        max_spk = max([getattr(st.diar, "max_speakers", 4) for st in self.streams.values()
-                       if st.diar is not None] or [settings.diar.max_speakers])
+        new = [self._make_stream(src) for src in sources]
+        max_spk = max([getattr(st.diar, "max_speakers", 4) for st in new if st.diar is not None]
+                      or [settings.diar.max_speakers])
         self.fusion = Fusion(settings.fusion, max_spk, self._to_sinks, self.clock.seconds)
-        for sid, st in self.streams.items():   # register streams up front with their timing mode
+        for st in new:                         # register streams up front with their timing mode
+            self._register(st)
+        if persistent and diar_factory is not None and not self._diar_pool and \
+                not any(st.diar for st in new):
+            self._release_diar(self._take_diar())   # load the diarizer now, not at first attach
+
+    # ---- feeds: attach / detach / pause (any thread) ----------------------------------------
+    def _take_diar(self):
+        with self._lock:
+            if self._diar_pool:
+                return self._diar_pool.pop()
+        d = self._diar_factory()
+        if getattr(d, "pid", None):            # count diarizer worker processes in VRAM / RAM
+            self.monitor.pids.add(d.pid)
+        return d
+
+    def _release_diar(self, d) -> None:
+        d.reset()
+        with self._lock:
+            self._diar_pool.append(d)
+
+    def _make_stream(self, src: AudioVideoSource) -> StreamState:
+        local = src.channel == "local"
+        st = StreamState(
+            source=src, ring=RingBuffer(int(self.s.audio.ring_seconds * SR)),
+            timeline=StreamTimeline(self.clock, SR, self.s.audio.max_drift_ms / 1000,
+                                    self.s.audio.drift_window_s, realtime=src.realtime),
+            vad=self._vad_factory(), local=local,
+            diar=self._take_diar() if (self._diar_factory and not local) else None,
+        )
+        st.diar_done = st.diar is None
+        return st
+
+    def _register(self, st: StreamState) -> str:
+        with self._lock:
+            base = st.source.stream_id        # ids are never reused within a session
+            n = self._sid_counts.get(base, 0)
+            sid = base if n == 0 else f"{base}-{n + 1}"
+            while sid in self.streams:
+                n += 1
+                sid = f"{base}-{n + 1}"
+            self._sid_counts[base] = n + 1
+            st.source.stream_id = sid
+            self.streams[sid] = st
             self.fusion.stream(sid, local=st.local, allow_guess=st.source.realtime)
+            if self._running:
+                self._start_source(st)
+        return sid
+
+    def _start_source(self, st: StreamState) -> None:
+        st.source.start(lambda b, st=st: self._on_block(st, b),
+                        lambda s, d, st=st: self._on_state(st, s, d))
+
+    def attach(self, source: AudioVideoSource) -> str:
+        """Add a feed while running; returns its stream id (made unique if needed)."""
+        sid = self._register(self._make_stream(source))
+        log.info("attached %s (%s)", sid, source.label)
+        self._put(("state", sid))
+        return sid
+
+    def detach(self, stream_id: str) -> bool:
+        """Stop a feed: its open sentence is committed, then the stream is removed."""
+        with self._lock:
+            st = self.streams.get(stream_id)
+            if st is None or st.detaching:
+                return False
+            st.detaching = True
+        st.source.stop()
+        log.info("detaching %s", stream_id)
+        return True
+
+    def set_paused(self, paused: bool, stream_id: str | None = None) -> list[str]:
+        """Pause/resume one feed or all; while paused its audio is dropped."""
+        with self._lock:
+            sts = [(sid, st) for sid, st in self.streams.items() if stream_id in (None, sid)]
+        for sid, st in sts:
+            st.paused = paused
+            self._put(("state", sid))
+        return [sid for sid, _ in sts]
+
+    def feeds(self) -> list[dict]:
+        with self._lock:
+            return [{"stream_id": sid, "label": st.source.label, "local": st.local,
+                     "state": "paused" if st.paused else st.state, "detaching": st.detaching}
+                    for sid, st in self.streams.items()]
+
+    def stop(self) -> None:
+        self._stop.set()
 
     # ---- capture callbacks (source threads) ------------------------------------------------
     def _build_asr(self, settings: Settings):
@@ -248,6 +333,8 @@ class Engine:
             return build_diar(settings)
 
     def _on_block(self, st: StreamState, b: AudioBlock) -> None:
+        if st.paused or st.detaching:
+            return
         if not st.source.realtime:
             # max-speed replay: wait for the slowest reader instead of overwriting unread audio
             limit = st.ring.capacity - b.samples.shape[0] - SR
@@ -277,9 +364,13 @@ class Engine:
         try:
             while not self._stop.is_set():
                 worked = False
-                for sid, st in self.streams.items():
+                with self._lock:
+                    items = list(self.streams.items())
+                for sid, st in items:
                     if st.asr_done:
                         continue
+                    if st.paused and st.session is not None:
+                        self._end_utterance(sid, st, discard=False)
                     while st.ring.end - st.asr_cursor >= frame and not self._stop.is_set():
                         x, actual = st.ring.read(st.asr_cursor, frame)
                         if actual != st.asr_cursor:
@@ -291,15 +382,18 @@ class Engine:
                         self._asr_frame(sid, st, x, st.asr_cursor)
                         st.asr_cursor += frame
                         worked = True
-                    if st.source.finished and st.ring.end - st.asr_cursor < frame:
+                    if (st.source.finished or st.detaching) and st.ring.end - st.asr_cursor < frame:
                         self._end_utterance(sid, st, discard=False)
                         st.asr_done = True
                         self._put(("asr_done", sid))
-                if all(st.asr_done for st in self.streams.values()):
+                if not self.persistent and items and all(st.asr_done for _, st in items):
                     break
                 if not worked:
-                    first = next(iter(self.streams.values()))
-                    first.ring.wait_until(first.asr_cursor + frame, timeout=0.01)
+                    live = [st for _, st in items if not st.asr_done]
+                    if live:
+                        live[0].ring.wait_until(live[0].asr_cursor + frame, timeout=0.01)
+                    else:
+                        self._stop.wait(0.02)
         except Exception as e:  # never die silently
             log.exception("ASR thread crashed")
             self.errors.append(f"asr: {e!r}")
@@ -349,7 +443,9 @@ class Engine:
         try:
             while not self._stop.is_set():
                 worked = False
-                for sid, st in self.streams.items():
+                with self._lock:
+                    items = list(self.streams.items())
+                for sid, st in items:
                     if st.diar_done:
                         continue
                     avail = st.ring.end - st.diar_cursor
@@ -363,7 +459,7 @@ class Engine:
                         for fr in st.diar.feed(x):
                             self._emit_diar(sid, st, fr)
                         worked = True
-                    elif st.source.finished and st.asr_done:
+                    elif (st.source.finished or st.detaching) and st.asr_done:
                         if avail > 0:
                             x, _ = st.ring.read(st.diar_cursor, avail)
                             st.diar_cursor += x.shape[0]
@@ -372,8 +468,10 @@ class Engine:
                         for fr in st.diar.flush():
                             self._emit_diar(sid, st, fr)
                         st.diar_done = True
+                        if self.persistent or st.detaching:   # hand the diarizer to the next feed
+                            self._release_diar(st.diar)
                         self._put(("diar_done", sid))
-                if all(st.diar_done for st in self.streams.values()):
+                if not self.persistent and items and all(st.diar_done for _, st in items):
                     break
                 if not worked:
                     self._stop.wait(0.02)
@@ -411,6 +509,8 @@ class Engine:
         if st.diar is not None and st.diar.step_ms:
             detail["diar_ms"] = round(float(np.median(st.diar.step_ms[-50:])), 1)
         state = st.state if st.state in ("starting", "attached", "detached", "paused", "stopped") else "attached"
+        if st.paused:
+            state = "paused"
         return Status(feed=st.source.label, state=state, lag_ms=round(lag, 1),
                       vram_mb=self.monitor.vram_mb, rss_mb=round(self.monitor.rss_mb, 1),
                       dropped_blocks=st.dropped_samples // 320, detail=detail)
@@ -418,11 +518,12 @@ class Engine:
     def run(self, max_seconds: float | None = None) -> None:
         self.monitor.start()
         threads = [threading.Thread(target=self._asr_loop, name="asr", daemon=True)]
-        if any(st.diar is not None for st in self.streams.values()):
+        if self._diar_factory is not None or any(st.diar is not None for st in self.streams.values()):
             threads.append(threading.Thread(target=self._diar_loop, name="diar", daemon=True))
-        for st in self.streams.values():
-            st.source.start(lambda b, st=st: self._on_block(st, b),
-                            lambda s, d, st=st: self._on_state(st, s, d))
+        with self._lock:
+            self._running = True
+            for st in self.streams.values():
+                self._start_source(st)
         for t in threads:
             t.start()
         t_start = time.monotonic()
@@ -440,13 +541,15 @@ class Engine:
                             self._handle(self._events.get_nowait())
                         except queue.Empty:
                             break
-                for sid, st in self.streams.items():
+                with self._lock:
+                    items = list(self.streams.items())
+                for sid, st in items:
                     self.fusion.tick(sid, st.timeline.time_of(st.asr_cursor))
                 if time.monotonic() - last_status >= 1.0:
                     last_status = time.monotonic()
-                    for st in self.streams.values():
+                    for _, st in items:
                         self._to_sinks(self.status(st))
-                done = all(st.asr_done and st.diar_done for st in self.streams.values())
+                done = not self.persistent and all(st.asr_done and st.diar_done for _, st in items)
                 if done and self._events.empty():
                     break
                 if self._stop.is_set() and self._events.empty():
@@ -470,11 +573,29 @@ class Engine:
             _, sid, frames = item
             self.fusion.on_diar(sid, frames)
         elif kind == "state":
-            st = self.streams[item[1]]
-            self._to_sinks(self.status(st))
+            st = self.streams.get(item[1])
+            if st is not None:
+                self._to_sinks(self.status(st))
+        elif kind in ("asr_done", "diar_done"):
+            self._maybe_remove(item[1])
+
+    def _maybe_remove(self, sid: str) -> None:
+        """In daemon mode, a detached or finished feed is committed and forgotten once both
+        readers are done with it (its events were queued before the *_done markers)."""
+        st = self.streams.get(sid)
+        if st is None or not (st.asr_done and st.diar_done):
+            return
+        if not (st.detaching or (self.persistent and st.source.finished)):
+            return
+        self.fusion.close_stream(sid, st.timeline.time_of(st.asr_cursor))
+        st.state = "detached" if st.detaching else "stopped"
+        self._to_sinks(self.status(st))
+        with self._lock:
+            self.streams.pop(sid, None)
+        log.info("removed feed %s", sid)
 
     def shutdown(self, threads: list[threading.Thread]) -> None:
-        for st in self.streams.values():
+        for st in list(self.streams.values()):
             st.source.stop()
         self._stop.set()
         for t in threads:
@@ -490,10 +611,11 @@ class Engine:
             st.state = "stopped"
             self._to_sinks(self.status(st))
         self.monitor.stop()
-        for st in self.streams.values():
-            if hasattr(st.diar, "close"):
+        diars = {id(d): d for d in [st.diar for st in self.streams.values()] + self._diar_pool if d}
+        for d in diars.values():
+            if hasattr(d, "close"):
                 try:
-                    st.diar.close()
+                    d.close()
                 except Exception:
                     log.exception("closing diarizer")
         for s in self.sinks:

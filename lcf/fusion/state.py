@@ -403,3 +403,9 @@ class Fusion:
     def flush(self, now: float) -> None:
         for s in self.streams.values():
             s.flush(now)
+
+    def close_stream(self, stream_id: str, now: float) -> None:
+        """A feed was detached: commit what it has and forget it (bounded memory over many switches)."""
+        s = self.streams.pop(stream_id, None)
+        if s is not None:
+            s.flush(now)
