@@ -133,14 +133,32 @@ Same 1.04 s look-ahead (so the same caption latency), different speaker memory. 
 | look-ahead 1.52 s (adds ~0.5 s latency) | 79.1 % | 94.9 % | — | 98.3 % | ~1× |
 
 Single changes swing a meeting by ±15 points in either direction, so four meetings are too few to
-tune on. Only "FIFO 376 + cache 376" helps everywhere, but it costs ~2.8× the diarizer compute: too
-slow for real time on the cluster CPUs, likely fine on the laptop GPU (~0.1 s per 0.48 s step today).
-**Decision: default unchanged.** Next: run that setting over all 16 meetings and, once the GPU is
-free, check its real-time cost; if both hold, make it the GPU default.
+tune on. "FIFO 376 + cache 376" helped all four, so it was then run on 10 more meetings:
+
+| Meeting | ours | FIFO 376 + cache 376 |
+|---|---|---|
+| EN2002a | 97.6 % | **78.5 %** ⬇ |
+| EN2002b | 98.2 % | 96.8 % |
+| EN2002c | 70.9 % | **93.2 %** ⬆ |
+| EN2002d | 98.8 % | 98.7 % |
+| ES2004a | 98.9 % | 97.6 % |
+| ES2004c | 99.5 % | 98.1 % |
+| ES2004d | 94.5 % | **86.5 %** ⬇ |
+| IS1009b | 98.6 % | 98.4 % |
+| IS1009d | 93.1 % | 97.4 % ⬆ |
+
+**Decision: default unchanged.** The bigger memory moves the failures to other meetings instead of
+removing them; the streaming diarizer's weakness is confusing two similar voices, and no memory
+setting fixes that in general. (Frame-level numbers here differ slightly from the word-level table
+above, e.g. EN2002c 70.9 % of frames vs 88.4 % of words.) The real fix is speaker profiles
+(Milestone 4: voice embeddings that keep a person's label stable) or, if needed, a fine-tune.
+
+Side finding: on the GPU this setting first appeared to need 3.25 GB. That was the CUDA memory
+arena keeping blocks of every tensor shape; releasing the arena after each step (now the default)
+fits it in a 768 MB cap and cut our own diarizer from 970 to 576 MB, at the same speed.
 
 ## Not yet measured
 * Real-time GPU numbers **while another GPU job is running** (the RTX 3050 was idle for the run above).
-* The larger-memory diarizer setting ("FIFO 376 + cache 376") on all 16 meetings — running on the cluster.
 
 ## Things learned
 * INT8 transducer models don't run on ONNX Runtime's CUDA provider (they fall back to CPU). The GPU
