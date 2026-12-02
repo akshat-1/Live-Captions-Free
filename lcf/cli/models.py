@@ -3,6 +3,8 @@
   lcf-models fetch            # ASR (int8 for CPU + fp16 for GPU), diarizer, VAD  (~2 GB on disk)
   lcf-models fetch --cpu-only # only what the CPU path needs (~1.1 GB)
   lcf-models list
+  lcf-models languages        # caption languages, installed or not
+  lcf-models fetch --lang de  # install another language's speech model
 """
 from __future__ import annotations
 
@@ -62,11 +64,28 @@ def main(argv: list[str] | None = None) -> None:
     f = sub.add_parser("fetch")
     f.add_argument("--cpu-only", action="store_true")
     f.add_argument("--keep-fp32", action="store_true", help="keep the 2.4 GB fp32 ASR after conversion")
+    f.add_argument("--lang", help="also install the speech model for this language (see `languages`)")
     sub.add_parser("list")
+    sub.add_parser("languages", help="caption languages and whether they are installed")
     a = p.parse_args(argv)
 
     from lcf.config import load_settings
-    root = load_settings().runtime.models_path
+    settings = load_settings()
+    root = settings.runtime.models_path
+    if a.cmd == "languages":
+        from lcf.asr import languages as L
+        for x in L.listing(settings):
+            mark = "installed" if x["installed"] else f"not installed ({x['size_mb']} MB)"
+            print(f"{x['code']:4s} {x['name']:18s} {mark:28s} {x['model']}")
+        return
+    if a.cmd == "fetch" and a.lang:
+        from lcf.asr import languages as L
+        if a.lang not in settings.models.get("asr", {}):
+            raise SystemExit(f"unknown language {a.lang!r}; see `lcf-models languages`")
+        print(f"installing {a.lang} ...", flush=True)
+        L.install(settings, a.lang, lambda f: print(f"\r  {100 * f:5.1f}%", end="", flush=True))
+        print("\n", a.lang, "ready")
+        return
     if a.cmd == "list":
         for d in sorted(root.glob("*")):
             size = sum(x.stat().st_size for x in d.rglob("*") if x.is_file()) / 1e6

@@ -2,8 +2,10 @@
 # (and, if it needs a new kind of model, one adapter class in lcf/asr/).
 
 [asr.en]
+name = "English"
 engine = "sherpa_transducer"
 display_name = "NVIDIA Nemotron Speech Streaming EN 0.6B (160 ms chunks)"
+hotwords = true                       # custom vocabulary supported (verified)
 model_type = "nemo_transducer"
 # provider -> folder inside runtime.models_dir; files are encoder.onnx/decoder.onnx/joiner.onnx/tokens.txt
 dirs = { cuda = "nemotron-160ms-fp16", cpu = "nemotron-160ms-int8" }
@@ -19,9 +21,73 @@ file = "silero/silero_vad.onnx"
 
 # Lower-latency variant of the same model: 80 ms chunks (less look-ahead, more compute per second).
 [asr.en_80ms]
+hidden = true
 engine = "sherpa_transducer"
 display_name = "NVIDIA Nemotron Speech Streaming EN 0.6B (80 ms chunks)"
 model_type = "nemo_transducer"
 dirs = { cpu = "nemotron-80ms-int8" }
 file_suffix = { cpu = ".int8.onnx" }
 languages = ["en"]
+
+# ---- more languages: official sherpa-onnx streaming Zipformer models (CPU or GPU) -------------
+# Install with `lcf-models fetch --lang <code>` or from the caption bar (••• -> Language).
+# File names inside each folder are found automatically (int8 preferred on the CPU).
+[asr.de]
+name = "Deutsch"
+engine = "sherpa_transducer"
+display_name = "Kroko streaming Zipformer DE (2025-08-06)"
+model_type = ""
+dirs = { cuda = "zipformer-de-kroko", cpu = "zipformer-de-kroko" }
+archive = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-de-kroko-2025-08-06.tar.bz2"
+size_mb = 58
+languages = ["de"]
+
+[asr.es]
+name = "Español"
+engine = "sherpa_transducer"
+display_name = "Kroko streaming Zipformer ES (2025-08-06)"
+model_type = ""
+dirs = { cuda = "zipformer-es-kroko", cpu = "zipformer-es-kroko" }
+archive = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-es-kroko-2025-08-06.tar.bz2"
+size_mb = 124
+languages = ["es"]
+
+[asr.ru]
+name = "Русский"
+engine = "sherpa_transducer"
+display_name = "Vosk small streaming Zipformer RU (2025-08-16)"
+model_type = ""
+dirs = { cuda = "zipformer-ru-vosk-small", cpu = "zipformer-ru-vosk-small" }
+archive = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-small-ru-vosk-2025-08-16.tar.bz2"
+size_mb = 90
+languages = ["ru"]
+
+[asr.fr]
+name = "Français"
+engine = "sherpa_transducer"
+display_name = "Streaming Zipformer FR (2023-04-14)"
+model_type = ""
+dirs = { cuda = "zipformer-fr", cpu = "zipformer-fr" }
+archive = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-fr-2023-04-14.tar.bz2"
+size_mb = 398
+languages = ["fr"]
+
+[asr.ko]
+name = "한국어"
+engine = "sherpa_transducer"
+display_name = "Streaming Zipformer KO (2024-06-16)"
+model_type = ""
+dirs = { cuda = "zipformer-ko", cpu = "zipformer-ko" }
+archive = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-korean-2024-06-16.tar.bz2"
+size_mb = 418
+languages = ["ko"]
+
+[asr.zh]
+name = "中文 + English"
+engine = "sherpa_transducer"
+display_name = "Streaming Zipformer bilingual ZH-EN (2023-02-20)"
+model_type = ""
+dirs = { cuda = "zipformer-zh-en", cpu = "zipformer-zh-en" }
+archive = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20.tar.bz2"
+size_mb = 511
+languages = ["zh", "en"]

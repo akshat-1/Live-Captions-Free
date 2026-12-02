@@ -21,6 +21,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--asr-device", choices=["cuda", "cpu"], help="override the ASR device")
     p.add_argument("--diar-device", choices=["cuda", "cpu"], help="override the diarizer device")
     p.add_argument("--no-diar", action="store_true", help="disable speaker diarization")
+    p.add_argument("--lang", help="caption language code (see `lcf-models languages`)")
     p.add_argument("--log", help="JSONL event log path (default logs/session-*.jsonl)")
     p.add_argument("--plain", action="store_true", help="print committed lines instead of the live view")
     p.add_argument("--max-seconds", type=float, default=None)
@@ -42,6 +43,8 @@ def main(argv: list[str] | None = None) -> None:
         over.setdefault("diar", {})["provider"] = a.diar_device
     if a.no_diar:
         over.setdefault("diar", {})["enabled"] = False
+    if a.lang:
+        over.setdefault("runtime", {})["language"] = a.lang
     settings = load_settings(a.config, **over)
     jsonl = JsonlSink(a.log, settings.output.log_dir)
     sinks = [jsonl]

@@ -25,6 +25,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--url", help="attach this stream URL at start")
     p.add_argument("--file", help="replay this file (real time) at start")
     p.add_argument("--mic", nargs="?", const="default", default=None, help="also caption the microphone as 'You'")
+    p.add_argument("--lang", help="caption language (default: the last one chosen, else English)")
     p.add_argument("--log", help="also write every event to this JSONL file")
     p.add_argument("-v", "--verbose", action="store_true")
     a = p.parse_args(argv)
@@ -39,7 +40,15 @@ def main(argv: list[str] | None = None) -> None:
         over.setdefault("diar", {})["enabled"] = False
     if a.port:
         over["server"] = {"port": a.port}
+    from lcf.asr import languages as L
+    lang = a.lang or L.remembered()
+    if lang:
+        over.setdefault("runtime", {})["language"] = lang
     s = load_settings(a.config, **over)
+    if s.runtime.language not in s.models.get("asr", {}) or not L.installed(s, s.runtime.language):
+        print(f"note: language {s.runtime.language!r} is not installed; using English "
+              f"(install with: lcf-models fetch --lang {s.runtime.language})")
+        s.runtime.language = "en"
     extra = []
     if a.log:
         from lcf.sinks.jsonl import JsonlSink

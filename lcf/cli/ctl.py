@@ -9,6 +9,7 @@
   lcf-ctl sessions
   lcf-ctl vocab list|add|remove|clear [WORDS...]   custom words (names, products, jargon)
   lcf-ctl voices [forget NAME]       saved speaker voices
+  lcf-ctl lang [CODE]                caption language (list / switch; downloads once if needed)
   lcf-ctl install-shortcuts          KDE global shortcuts: Meta+Ctrl+C show/hide captions,
                                      Meta+Ctrl+P pause/resume, Meta+Ctrl+U unlock to move the bar
 """
@@ -70,6 +71,8 @@ def main(argv: list[str] | None = None) -> None:
     vo = sub.add_parser("vocab", help="custom words: names, products, jargon")
     vo.add_argument("action", choices=["list", "add", "remove", "clear"])
     vo.add_argument("words", nargs="*", help='e.g. Akshat "Grafana Cloud" Kubernetes')
+    lg = sub.add_parser("lang", help="caption language: list, or switch (downloads it if needed)")
+    lg.add_argument("code", nargs="?")
     vs = sub.add_parser("voices", help="saved speaker voices")
     vs.add_argument("action", nargs="?", choices=["list", "forget"], default="list")
     vs.add_argument("name", nargs="?")
@@ -120,6 +123,17 @@ def main(argv: list[str] | None = None) -> None:
         print("\n".join(r["terms"]) if r["terms"] else "(no custom words)")
         if r.get("note"):
             print("note:", r["note"])
+        return
+    if a.cmd == "lang":
+        if a.code:
+            r = call(port, {"op": "set_language", "code": a.code})
+            print(f"{r['language']}: " + ("in use" if r["status"] == "ready" else
+                                          f"downloading ({r.get('size_mb')} MB), switches when done"))
+            return
+        for x in call(port, {"op": "languages"}):
+            mark = "*" if x["current"] else " "
+            state = "installed" if x["installed"] else f"{x['size_mb']} MB download"
+            print(f"{mark} {x['code']:4s} {x['name']:18s} {state}")
         return
     if a.cmd == "voices":
         voices = call(port, {"op": "voices"})

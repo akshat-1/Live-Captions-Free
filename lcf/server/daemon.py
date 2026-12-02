@@ -238,6 +238,21 @@ class Daemon:
             if sid is None:
                 raise ValueError("no feed attached")
             return self.engine.name_speaker(sid, str(req["speaker"]), str(req.get("name", "")))
+        if op == "languages":
+            from lcf.asr import languages as L
+            return L.listing(self.engine.s)
+        if op == "set_language":       # installed: switch now; otherwise download, then switch
+            from lcf.asr import languages as L
+            code = str(req["code"])
+            if code not in self.engine.s.models.get("asr", {}):
+                raise ValueError(f"unknown language {code!r}")
+            if L.installed(self.engine.s, code):
+                self.engine.set_language(code)
+                L.remember(code)
+                return {"language": code, "status": "ready"}
+            threading.Thread(target=self._install_language, args=(code,), daemon=True).start()
+            e = self.engine.s.models["asr"][code]
+            return {"language": code, "status": "installing", "size_mb": e.get("size_mb")}
         if op in ("vocabulary", "set_vocabulary", "add_words", "remove_words"):
             eng = self.engine
             terms = list(eng.vocabulary)
@@ -288,6 +303,23 @@ class Daemon:
             return {"text": export(self.s.server.sessions_db, req.get("format", "md"), sess,
                                    req.get("stream_id")), "session_id": sess}
         raise ValueError(f"unknown op {op!r}")
+
+    def notice(self, text: str) -> None:
+        """A short message for the user (the overlay shows it as a notification)."""
+        self.hub.send("notice", json.dumps({"type": "notice", "text": text}))
+
+    def _install_language(self, code: str) -> None:
+        from lcf.asr import languages as L
+        name = self.engine.s.models["asr"][code].get("name", code)
+        try:
+            self.notice(f"Downloading {name} (once)…")
+            L.install(self.engine.s, code)
+            self.engine.set_language(code)
+            L.remember(code)
+            self.notice(f"Captions are now in {name}.")
+        except Exception as e:
+            log.exception("installing %s failed", code)
+            self.notice(f"Could not install {name}: {e}")
 
     # ---- websocket ----------------------------------------------------------------------------
     def _check(self, connection, request):

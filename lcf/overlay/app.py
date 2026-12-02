@@ -525,6 +525,9 @@ class App:
         if m.get("type") == "ui":
             self.ui(m.get("action", "toggle"))
             return
+        if m.get("type") == "notice":
+            self.tray.showMessage("Live captions", m.get("text", ""), QSystemTrayIcon.Information, 5000)
+            return
         self.panel.on_event(m)
         if self.model.on_event(m):
             self.bar.schedule()
@@ -645,6 +648,9 @@ class App:
                 text = f"{shown}" if shown != label else f"{nice}  ·  name…"
                 act = m.addAction(text)
                 act.triggered.connect(lambda _=False, a=sid, b=label, c=shown: self.ask_name(a, b, c))
+        lang = styled_menu(m, "Language")
+        lang.aboutToShow.connect(lambda l=lang: self._fill_languages(l))
+        m.addMenu(lang)
         m.addAction("Hide transcript" if self.panel.isVisible() else "Transcript…").triggered.connect(
             self.toggle_transcript)
         m.addAction("Custom words…").triggered.connect(self.edit_vocabulary)
@@ -688,6 +694,31 @@ class App:
                                       "they have spoken clearly for a few seconds.", QSystemTrayIcon.Information, 5000)
         self.client.request({"op": "name_speaker", "stream_id": stream_id, "speaker": label,
                              "name": name.strip()}, done)
+
+    def _fill_languages(self, menu: QMenu) -> None:
+        def got(m: dict) -> None:
+            menu.clear()
+            if not m.get("ok"):
+                a = menu.addAction(m.get("error", "unavailable")); a.setEnabled(False)
+                return
+            for x in m["result"]:
+                text = x["name"] + ("" if x["installed"] else f"   ·  download {x['size_mb']} MB")
+                act = menu.addAction(text)
+                act.setCheckable(True); act.setChecked(x["current"])
+                act.triggered.connect(lambda _=False, c=x["code"]: self.client.request(
+                    {"op": "set_language", "code": c}, self._lang_set))
+        menu.clear()
+        a = menu.addAction("Loading…"); a.setEnabled(False)
+        self.client.request({"op": "languages"}, got)
+
+    def _lang_set(self, m: dict) -> None:
+        if not m.get("ok"):
+            return self._report(m)
+        r = m["result"]
+        if r["status"] == "installing":
+            self.tray.showMessage("Live captions", f"Downloading the {r['language']} model "
+                                  f"({r.get('size_mb')} MB, once). Captions switch when it is ready.",
+                                  QSystemTrayIcon.Information, 6000)
 
     def toggle_transcript(self) -> None:
         """Side panel with the whole session: search, filter by speaker, save."""

@@ -262,6 +262,21 @@ class Engine:
             return None                              # already overwritten / not there yet
         return x
 
+    def set_language(self, code: str) -> str:
+        """Switch the caption language while running: the new speech model is loaded, then used
+        from the next sentence on (sentences in progress finish with the old one)."""
+        from lcf.asr import languages as L
+        if code not in self.s.models.get("asr", {}):
+            raise ValueError(f"unknown language {code!r}")
+        if not L.installed(self.s, code):
+            raise ValueError(f"language {code!r} is not installed")
+        s2 = self.s.model_copy(deep=True)
+        s2.runtime.language = code
+        asr = self._build_asr(s2)                    # may fall back to the CPU, like at start-up
+        self.asr, self.s = asr, s2                   # atomic swap; old model freed when unused
+        log.info("caption language: %s (%s)", code, getattr(asr, "name", ""))
+        return code
+
     def set_vocabulary(self, terms: list[str], save: bool = True) -> list[str]:
         """Replace the custom words; the next utterance on every feed uses them."""
         from lcf.asr import vocabulary as V

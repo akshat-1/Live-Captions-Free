@@ -99,6 +99,22 @@ class SherpaSession:
         return AsrUpdate(words=words, n_stable=len(words), final=True)
 
 
+def find_part(d: Path, part: str, suffix: str = ".onnx", provider: str = "cpu") -> Path:
+    """encoder / decoder / joiner file in a model folder. Exports name them differently
+    ("encoder.onnx", "encoder-epoch-99-avg-1.int8.onnx", ...): exact name first, then any file of
+    that part, preferring int8 on the CPU (faster) and full precision on the GPU."""
+    exact = d / f"{part}{suffix}"
+    if exact.exists():
+        return exact
+    cands = sorted(p for p in d.glob(f"{part}*.onnx"))
+    if not cands:
+        return exact                       # reported as missing by the caller
+    int8 = [p for p in cands if ".int8." in p.name]
+    full = [p for p in cands if ".int8." not in p.name]
+    order = (int8 + full) if provider == "cpu" else (full + int8)
+    return order[0]
+
+
 class SherpaTransducerASR:
     """StreamingASREngine backed by sherpa-onnx OnlineRecognizer.from_transducer."""
 
@@ -110,7 +126,7 @@ class SherpaTransducerASR:
         import sherpa_onnx as so  # imported late so CUDA libs can be preloaded first
 
         d = Path(model_dir)
-        files = {k: d / f"{k}{file_suffix}" for k in ("encoder", "decoder", "joiner")}
+        files = {k: find_part(d, k, file_suffix, provider) for k in ("encoder", "decoder", "joiner")}
         for f in list(files.values()) + [d / "tokens.txt"]:
             if not f.exists():
                 raise FileNotFoundError(f"ASR model file missing: {f} (run `lcf-models fetch`)")
@@ -163,5 +179,6 @@ def build_from_settings(settings) -> SherpaTransducerASR:
 def decoding_for(settings) -> str:
     d = settings.asr.decoding
     if d == "auto":
-        return "modified_beam_search" if settings.vocabulary.enabled else "greedy_search"
+        hot = settings.asr_model_entry().get("hotwords", False)   # custom words: verified models only
+        return "modified_beam_search" if settings.vocabulary.enabled and hot else "greedy_search"
     return d
