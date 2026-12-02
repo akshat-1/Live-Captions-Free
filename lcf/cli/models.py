@@ -21,6 +21,9 @@ ASSETS = {
                             ["encoder.onnx", "encoder.data", "decoder.onnx", "joiner.onnx", "tokens.txt"]],
     "sortformer": [(f"{HF}/cgus/diar_streaming_sortformer_4spk-v2.1-onnx/resolve/main/"
                     "diar_streaming_sortformer_4spk-v2.1.onnx", "diar_streaming_sortformer_4spk-v2.1.onnx")],
+    # voice fingerprints for naming / recognising speakers (CPU, 0 VRAM)
+    "speaker-emb": [(f"https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/{f}", f)
+                    for f in ["nemo_en_titanet_small.onnx"]],
     "silero": [("https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
                 "silero_vad.onnx")],
 }
@@ -69,7 +72,7 @@ def main(argv: list[str] | None = None) -> None:
             size = sum(x.stat().st_size for x in d.rglob("*") if x.is_file()) / 1e6
             print(f"{d.name:28s} {size:8.0f} MB")
         return
-    names = ["nemotron-160ms-int8", "sortformer", "silero"]
+    names = ["nemotron-160ms-int8", "sortformer", "silero", "speaker-emb"]
     if not a.cpu_only and not (root / "nemotron-160ms-fp16" / "encoder.onnx").exists():
         names.append("nemotron-160ms-fp32")
     fetch(root, names)

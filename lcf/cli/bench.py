@@ -76,7 +76,13 @@ def main(argv: list[str] | None = None) -> None:
                          "url:rtsp://... tab:'Title' (repeatable)")
     lv.add_argument("--switch-every", type=float, default=60.0, help="seconds between switches")
 
-    for sp in (g1, g2, sc, lv):
+    spk = sub.add_parser("speakers", help="Gate 4a: name speakers, restart, recognise them in another meeting")
+    spk.add_argument("--enroll", nargs=2, required=True, metavar=("WAV", "RTTM"))
+    spk.add_argument("--test", nargs=2, action="append", default=[], metavar=("WAV", "RTTM"))
+    spk.add_argument("--strangers", nargs=2, action="append", default=[], metavar=("WAV", "RTTM"))
+    spk.add_argument("--duration", type=float, help="only the first N seconds of each meeting")
+
+    for sp in (g1, g2, sc, lv, spk):
         sp.add_argument("--config", help="TOML overriding config/default.toml")
         sp.add_argument("--out", default="reports")
         sp.add_argument("-v", "--verbose", action="store_true")
@@ -170,6 +176,17 @@ def main(argv: list[str] | None = None) -> None:
         M.dump({"rows": rows, "switches": log.switches, "feeds": log.feeds_seen,
                 "vram": log.vram, "rss": log.rss, "lag": log.lag}, rep)
         print(f"report: {rep}")
+        raise SystemExit(0 if ok else 1)
+
+    if a.cmd == "speakers":
+        from lcf.bench import speakers as SP
+        s = load_settings(a.config)
+        rep = SP.run(s, tuple(a.enroll), [tuple(x) for x in a.test], [tuple(x) for x in a.strangers], out,
+                     a.duration)
+        ok = table("Gate 4a — naming and recognising speakers", SP.gate_rows(rep))
+        path = out / f"gate4a-{stamp}.json"
+        M.dump(rep, path)
+        print(f"report: {path}")
         raise SystemExit(0 if ok else 1)
 
     if a.cmd == "score":

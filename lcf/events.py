@@ -83,6 +83,21 @@ class Status(_Base):
     detail: dict[str, float | int | str] = Field(default_factory=dict)
 
 
+class SpeakerName(BaseModel):
+    name: str
+    profile_id: str
+    score: float = 0.0               # similarity to the saved voice (1.0 when named by the user)
+    source: Literal["user", "auto"] = "auto"
+
+
+class SpeakerNames(_Base):
+    """Display names for a stream's diarizer labels (SPEAKER_01 -> "Alex"). Captions keep their
+    SPEAKER_xx labels; UIs and exports show the name. Sent whenever the mapping changes."""
+    type: Literal["names"] = "names"
+    stream_id: str
+    names: dict[str, SpeakerName] = Field(default_factory=dict)
+
+
 class FeedInfo(BaseModel):
     stream_id: str
     label: str
@@ -100,7 +115,8 @@ class Feeds(_Base):
     session_id: str | None = None
 
 
-Event = Annotated[Union[Activity, Tentative, Commit, Relabel, Status, Feeds], Field(discriminator="type")]
+Event = Annotated[Union[Activity, Tentative, Commit, Relabel, Status, Feeds, SpeakerNames],
+                  Field(discriminator="type")]
 _adapter: TypeAdapter[Event] = TypeAdapter(Event)
 
 
@@ -108,7 +124,7 @@ def to_json(ev: _Base) -> str:
     return ev.model_dump_json(by_alias=True)
 
 
-def from_json(raw: str | bytes) -> Activity | Tentative | Commit | Relabel | Status | Feeds:
+def from_json(raw: str | bytes):
     return _adapter.validate_json(raw)
 
 

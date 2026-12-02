@@ -232,6 +232,22 @@ class Daemon:
             return True
         if op == "status":
             return self.status()
+        if op == "name_speaker":       # {"speaker": "SPEAKER_02", "name": "Alex", "stream_id"?: ...}
+            sid = req.get("stream_id") or next((f["stream_id"] for f in reversed(self.engine.feeds())
+                                                if not f["local"]), None)
+            if sid is None:
+                raise ValueError("no feed attached")
+            return self.engine.name_speaker(sid, str(req["speaker"]), str(req.get("name", "")))
+        if op in ("voices", "forget_voice", "rename_voice"):
+            spk = self.engine.speakers
+            if spk is None:
+                raise ValueError("speaker naming is off (run `lcf-models fetch` for the voice model)")
+            if op == "forget_voice":
+                return {"forgotten": spk.store.forget(str(req["profile_id"]))}
+            if op == "rename_voice":
+                spk.store.rename(str(req["profile_id"]), str(req["name"]))
+            return [{"profile_id": p.profile_id, "name": p.name, "voice_known": p.centroid is not None,
+                     "updates": p.n_updates} for p in sorted(spk.store.all(), key=lambda p: p.name.lower())]
         if op == "export":            # {"format": "md|srt|vtt", "session": "current|last|<id>"}
             from lcf.export import export
             sess = req.get("session", "current")
@@ -268,6 +284,9 @@ class Daemon:
         self.hub.clients.add(c)
         await ws.send(json.dumps({"type": "hello", "schema": "lcf.v1", "status": self.status()}))
         self.publish_feeds(force=True)
+        if self.engine.speakers is not None:           # current speaker names for this new client
+            for ev in list(self.engine.speakers.last.values()):
+                c.push("names", to_json(ev))
         pump = asyncio.create_task(c.pump())
         try:
             async for raw in ws:

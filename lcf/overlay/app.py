@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QPoint, QPointF, QRect, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap, QRegion
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPen, QPixmap, QRegion, QTextDocument
 from PySide6.QtWebSockets import QWebSocket
 from PySide6.QtWidgets import (QApplication, QFileDialog, QInputDialog, QLabel, QMenu,
                                QSystemTrayIcon, QWidgetAction)
@@ -156,6 +156,7 @@ class CaptionBar(QLabel):
     container windows but leave a bare label alone (checked on this laptop, 2026-12-01)."""
 
     menu_requested = Signal(QPoint)            # "•••" clicked (global position for the popup)
+    name_requested = Signal(str, str, str)     # speaker pill clicked: stream_id, label, shown name
 
     def __init__(self, conf: dict, model: CaptionModel) -> None:
         super().__init__()
@@ -164,6 +165,7 @@ class CaptionBar(QLabel):
         self.layer: LayerShell | None = None
         self._drag: QPoint | None = None
         self.dock_rect = None                  # (x, y, w, h, fullscreen) of the attached app's window
+        self._pills: list[tuple[QRect, object]] = []   # clickable speaker pills -> Row
         self.setMouseTracking(True)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
@@ -249,7 +251,10 @@ class CaptionBar(QLabel):
         if not self.locked or self._empty() or self._idle:
             h.setMask(QRegion())                    # empty mask = the whole bar (a small pill here)
         else:
-            h.setMask(QRegion(self._grip_rect()).united(QRegion(self._btn_rect())))
+            reg = QRegion(self._grip_rect()).united(QRegion(self._btn_rect()))
+            for r, _ in self._pills:                   # speaker pills: click to name
+                reg = reg.united(QRegion(r))
+            h.setMask(reg)
 
     def _apply_mode(self, first: bool = False) -> None:
         """(Re)create the native window: click-through when locked, interactive when unlocked."""
@@ -307,9 +312,15 @@ class CaptionBar(QLabel):
     def _in_grip(self, pos) -> bool:
         return self._grip_rect().contains(pos.toPoint() if hasattr(pos, "toPoint") else pos)
 
+    def _pill_at(self, pos):
+        return next((row for r, row in self._pills if r.contains(pos)), None)
+
     def mousePressEvent(self, e) -> None:
         pos = e.position().toPoint()
-        if e.button() == Qt.LeftButton and self._in_grip(pos):
+        row = self._pill_at(pos)
+        if row is not None and e.button() == Qt.LeftButton:
+            self.name_requested.emit(row.stream_id, row.label, row.speaker)
+        elif e.button() == Qt.LeftButton and self._in_grip(pos):
             self._drag = e.globalPosition().toPoint()
         elif e.button() in (Qt.LeftButton, Qt.RightButton) and (self._btn_rect().contains(pos) or self._empty()
                                                               or self._idle or e.button() == Qt.RightButton):
@@ -328,7 +339,8 @@ class CaptionBar(QLabel):
             pos = e.position().toPoint()
             self.setCursor(Qt.SizeVerCursor if self._in_grip(pos) else
                            Qt.PointingHandCursor if self._btn_rect().contains(pos) or self._empty() or self._idle
-                           else Qt.ArrowCursor)
+                           or self._pill_at(pos) is not None else Qt.ArrowCursor)
+            self.setToolTip("Click to name this speaker" if self._pill_at(pos) is not None else "")
 
     def mouseReleaseEvent(self, e) -> None:
         if self._drag is not None:
@@ -417,13 +429,42 @@ class CaptionBar(QLabel):
         self.label.setStyleSheet(f"QLabel{{background:transparent;color:white;font-size:{fp}px;"
                                  f"padding:10px {self.BTN + 14}px 10px {self.GRIP + 10}px;border:none}}")
         self.label.setText(body)
+        self._body, self._row_kinds = body, ([None] if chip else []) + list(rows)
         self.place()                       # width for this state (full bar / pill) first...
         # ...then the height for that width (word-wrapped labels don't report it to adjustSize())
         h = 40 if self._idle else max(1, self.heightForWidth(self.width()))
         if h != self.height():
             self.setFixedHeight(h)
             self.place()                   # keep the bottom edge in place; grip follows the height
+        self._locate_pills()
+        self._update_input()
         self.update()
+
+    def _locate_pills(self) -> None:
+        """Where each line's speaker pill is drawn (same layout as the label's own document)."""
+        self._pills = []
+        rows = getattr(self, "_row_kinds", [])
+        if not any(r is not None and r.kind == "line" and r.label for r in rows):
+            return
+        fp = self.conf["font_px"]
+        pad_l, pad_t = self.GRIP + 10, 10
+        doc = QTextDocument()
+        f = QFont(self.font()); f.setPixelSize(fp)
+        doc.setDefaultFont(f)
+        doc.setDocumentMargin(0)
+        doc.setTextWidth(max(10, self.width() - pad_l - (self.BTN + 14)))
+        doc.setHtml(self._body)
+        lay, block, i = doc.documentLayout(), doc.begin(), 0
+        pf = QFont(f); pf.setPixelSize(int(fp * 0.62)); pf.setBold(True)
+        fm = QFontMetrics(pf)
+        while block.isValid() and i < len(rows):
+            r = rows[i]
+            if r is not None and r.kind == "line" and r.label:
+                br = lay.blockBoundingRect(block)
+                w = fm.horizontalAdvance(f"  {short_speaker(r.speaker)}  ") + 6
+                line_h = QFontMetrics(f).height()
+                self._pills.append((QRect(pad_l - 4, int(pad_t + br.top()), w + 8, line_h + 4), r))
+            block, i = block.next(), i + 1
 
 
 def tray_icon() -> QIcon:
@@ -451,6 +492,7 @@ class App:
         self.model = CaptionModel(max_lines=int(self.conf.get("max_lines", 2)))
         self.bar = CaptionBar(self.conf, self.model)
         self.bar.menu_requested.connect(self.show_picker)
+        self.bar.name_requested.connect(self.ask_name)
         self.tracker = WindowTracker()
         self.tracker.changed.connect(self.bar.set_dock)
         self.qapp.aboutToQuit.connect(self.tracker.stop)
@@ -588,6 +630,18 @@ class App:
             act.setChecked(mic_feed is not None and (mic_feed.get("mic") == x["name"] or
                                                      (len(mics) == 1 or x.get("default")) and not mic_feed.get("mic")))
             act.triggered.connect(lambda _=False, n=x["name"]: self.set_mic(n))
+        speakers = self.model.speakers()
+        if speakers:
+            m.addSeparator()
+            menu_header(m, "SPEAKERS  ·  click to name")
+            for sid, label, shown in speakers[:6]:
+                nice = short_speaker(label)
+                text = f"{shown}" if shown != label else f"{nice}  ·  name…"
+                act = m.addAction(text)
+                act.triggered.connect(lambda _=False, a=sid, b=label, c=shown: self.ask_name(a, b, c))
+        voices = styled_menu(m, "Saved voices")
+        voices.aboutToShow.connect(lambda v=voices: self._fill_voices(v))
+        m.addMenu(voices)
         m.addSeparator()
         if feeds:
             paused = any(f.get("state") == "paused" for f in feeds)
@@ -606,6 +660,42 @@ class App:
             self.toggle)
         m.addSeparator()
         m.addAction("Quit").triggered.connect(self.qapp.quit)
+
+    def ask_name(self, stream_id: str, label: str, shown: str) -> None:
+        """Click on a speaker pill: who is this? The voice is remembered for next time."""
+        nice = short_speaker(label)
+        current = shown if shown != label else ""
+        name, ok = QInputDialog.getText(None, "Name this speaker",
+                                        f"Who is {nice}?  Their voice will be recognised next time.\n"
+                                        "(leave empty to go back to “" + nice + "”)", text=current)
+        if not ok:
+            return
+        def done(m: dict) -> None:
+            if not m.get("ok"):
+                return self._report(m)
+            r = m["result"] or {}
+            if r.get("name") and not r.get("voice_known"):
+                self.tray.showMessage("Live captions", f"{r['name']}: the voice will be saved as soon as "
+                                      "they have spoken clearly for a few seconds.", QSystemTrayIcon.Information, 5000)
+        self.client.request({"op": "name_speaker", "stream_id": stream_id, "speaker": label,
+                             "name": name.strip()}, done)
+
+    def _fill_voices(self, menu: QMenu) -> None:
+        def got(m: dict) -> None:
+            menu.clear()
+            voices = (m.get("result") or []) if m.get("ok") else []
+            if not voices:
+                a = menu.addAction("No saved voices yet" if m.get("ok") else m.get("error", "unavailable"))
+                a.setEnabled(False)
+                return
+            menu_header(menu, "FORGET A VOICE")
+            for v in voices:
+                act = menu.addAction(v["name"] + ("" if v["voice_known"] else "  (not heard yet)"))
+                act.triggered.connect(lambda _=False, pid=v["profile_id"]:
+                                      self.client.request({"op": "forget_voice", "profile_id": pid}, self._report))
+        menu.clear()
+        a = menu.addAction("Loading…"); a.setEnabled(False)
+        self.client.request({"op": "voices"}, got)
 
     def _report(self, m: dict) -> None:
         if not m.get("ok"):

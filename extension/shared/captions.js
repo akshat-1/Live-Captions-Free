@@ -25,13 +25,14 @@
   const segs = new Map();           // seg_id -> {speaker, text}
   const tent = new Map();           // stream_id -> text
   const speaking = new Map();       // stream_id -> bool
+  const names = new Map();          // stream_id -> {SPEAKER_01: "Alex"} (named speakers)
   let lastActivity = Date.now();
 
   function onEvent(ev) {
     switch (ev.type) {
       case "commit":
         segs.delete(ev.seg_id);
-        segs.set(ev.seg_id, { speaker: ev.speaker, text: ev.text });
+        segs.set(ev.seg_id, { speaker: ev.speaker, text: ev.text, stream: ev.stream_id });
         while (segs.size > 12) segs.delete(segs.keys().next().value);
         lastActivity = Date.now();
         return true;
@@ -48,6 +49,12 @@
         speaking.set(ev.stream_id, ev.state === "start");
         if (ev.state === "start") lastActivity = Date.now(); else tent.delete(ev.stream_id);
         return true;
+      case "names": {
+        const m = {};
+        for (const [lab, n] of Object.entries(ev.names || {})) m[lab] = n.name;
+        names.set(ev.stream_id, m);
+        return true;
+      }
       case "feeds": {
         const live = new Set((ev.feeds || []).map((f) => f.stream_id));
         for (const m of [tent, speaking]) for (const k of [...m.keys()]) if (!live.has(k)) m.delete(k);
@@ -97,7 +104,8 @@
       d.className = "row";
       if (r.k === "line") {
         const p = document.createElement("span");
-        p.className = "pill"; p.style.background = color(r.speaker); p.textContent = nice(r.speaker);
+        const shown = (names.get(r.stream) || {})[r.speaker] || r.speaker;
+        p.className = "pill"; p.style.background = color(r.speaker); p.textContent = nice(shown);
         d.append(p, document.createTextNode(clip(r.text)));
       } else if (r.k === "live") {
         d.className = "row live"; d.textContent = clip(r.text);

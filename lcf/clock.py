@@ -81,6 +81,18 @@ class StreamTimeline:
                 a = self._anchors[0]
         return a.time_s + (sample - a.sample) / self.sr
 
+    def sample_of(self, t: float) -> int:
+        """Inverse of time_of: the stream sample at session time t."""
+        with self._lock:
+            if not self._anchors:
+                return 0
+            a = self._anchors[0]
+            for cand in reversed(self._anchors):
+                if cand.time_s <= t:
+                    a = cand
+                    break
+            return int(round(a.sample + (t - a.time_s) * self.sr))
+
     def on_block(self, start_sample: int, n: int, arrival_ns: int) -> float:
         """Register a block that arrived at ``arrival_ns``; returns its start time (session s)."""
         with self._lock:

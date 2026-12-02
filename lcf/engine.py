@@ -222,9 +222,45 @@ class Engine:
         self.fusion = Fusion(settings.fusion, max_spk, self._to_sinks, self.clock.seconds)
         for st in new:                         # register streams up front with their timing mode
             self._register(st)
+        self.speakers = self._build_speakers(settings, max_spk)
         if persistent and diar_factory is not None and not self._diar_pool and \
                 not any(st.diar for st in new):
             self._release_diar(self._take_diar())   # load the diarizer now, not at first attach
+
+    def _build_speakers(self, settings: Settings, max_spk: int):
+        """Speaker naming / recognition (Milestone 4); None when off or the voice model is missing."""
+        if not settings.speakers.enabled or not settings.diar.enabled:
+            return None
+        try:
+            from lcf.speakers.embedder import build_from_settings as build_emb
+            from lcf.speakers.identify import SpeakerIdentifier
+            from lcf.speakers.store import ProfileStore
+            emb = build_emb(settings)
+            if emb is None:
+                return None
+            store = ProfileStore(settings.server.sessions_db, settings.speakers.max_profile_weight)
+        except Exception as e:                       # naming is optional: captions must still run
+            log.warning("speaker naming unavailable: %s", e)
+            return None
+        return SpeakerIdentifier(settings.speakers, emb, store, self.audio_for,
+                                 lambda ev: self._put(("names", ev)), max_spk)
+
+    def audio_for(self, stream_id: str, t0: float, t1: float):
+        """Audio of a stream between two session times, if still in its ring buffer."""
+        st = self.streams.get(stream_id)
+        if st is None or t1 <= t0:
+            return None
+        s0 = st.timeline.sample_of(t0)
+        n = int((t1 - t0) * SR)
+        x, actual = st.ring.read(s0, n)
+        if actual != s0 or x.shape[0] < n * 0.9:
+            return None                              # already overwritten / not there yet
+        return x
+
+    def name_speaker(self, stream_id: str, label: str, name: str) -> dict:
+        if self.speakers is None:
+            raise ValueError("speaker naming is off (voice model missing or [speakers] enabled = false)")
+        return self.speakers.name(stream_id, label, name)
 
     # ---- feeds: attach / detach / pause (any thread) ----------------------------------------
     def _take_diar(self, handover_wait_s: float = 3.0):
@@ -515,6 +551,10 @@ class Engine:
 
     # ---- main loop -------------------------------------------------------------------------
     def _to_sinks(self, ev) -> None:
+        if self.speakers is not None and getattr(ev, "type", "") == "commit":
+            st = self.streams.get(ev.stream_id)
+            if st is not None and not st.local:
+                self.speakers.on_commit(ev)
         for s in self.sinks:
             try:
                 s.emit(ev)
@@ -599,6 +639,10 @@ class Engine:
         elif kind == "diar":
             _, sid, frames = item
             self.fusion.on_diar(sid, frames)
+            if self.speakers is not None:
+                self.speakers.on_diar(sid, frames)
+        elif kind == "names":
+            self._to_sinks(item[1])
         elif kind == "state":
             st = self.streams.get(item[1])
             if st is not None:
@@ -615,6 +659,8 @@ class Engine:
         if not (st.detaching or (self.persistent and st.source.finished)):
             return
         self.fusion.close_stream(sid, st.timeline.time_of(st.asr_cursor))
+        if self.speakers is not None:
+            self.speakers.forget_stream(sid)
         st.state = "detached" if st.detaching else "stopped"
         self._to_sinks(self.status(st))
         with self._lock:
@@ -638,6 +684,14 @@ class Engine:
             st.state = "stopped"
             self._to_sinks(self.status(st))
         self.monitor.stop()
+        if self.speakers is not None:
+            self.speakers.flush(5.0)
+            while True:                                # names decided during the final flush
+                try:
+                    self._handle(self._events.get_nowait())
+                except queue.Empty:
+                    break
+            self.speakers.stop()
         diars = {id(d): d for d in [st.diar for st in self.streams.values()] + self._diar_pool if d}
         for d in diars.values():
             if hasattr(d, "close"):

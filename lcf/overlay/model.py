@@ -38,6 +38,7 @@ class Row:
     speaker: str | None = None
     color: str | None = None
     stream_id: str = ""
+    label: str | None = None       # diarizer label behind `speaker` (for click-to-name)
 
 
 class CaptionModel:
@@ -52,6 +53,7 @@ class CaptionModel:
         self.status: dict[str, dict] = {}
         self.last_activity = clock()
         self.connected = False
+        self.names: dict[str, dict[str, str]] = {}      # stream -> {SPEAKER_01: "Alex"}
 
     def on_event(self, ev: dict) -> bool:
         """Apply one event; True if the display may have changed."""
@@ -87,10 +89,15 @@ class CaptionModel:
             else:
                 self.tent.pop(sid, None)
             return True
+        if t == "names":
+            new = {lab: n["name"] for lab, n in (ev.get("names") or {}).items()}
+            changed = self.names.get(ev.get("stream_id", "")) != new
+            self.names[ev.get("stream_id", "")] = new
+            return changed
         if t == "feeds":
             self.feeds = ev.get("feeds", [])
             live = {f["stream_id"] for f in self.feeds}
-            for d in (self.tent, self.speaking):
+            for d in (self.tent, self.speaking, self.names):
                 for k in [k for k in d if k not in live]:
                     d.pop(k)
             return True
@@ -113,8 +120,10 @@ class CaptionModel:
         stale = now - self.last_activity > self.linger_s
         if not stale:
             for seg in list(self.segs.values())[-self.max_lines:]:
-                out.append(Row("line", self._clip(seg["text"]), seg["speaker"],
-                               speaker_color(seg["speaker"]), seg["stream_id"]))
+                label = seg["speaker"]
+                shown = self.names.get(seg["stream_id"], {}).get(label, label)
+                out.append(Row("line", self._clip(seg["text"]), shown, speaker_color(label),
+                               seg["stream_id"], label))
         for sid, text in self.tent.items():
             if text and text.strip():
                 out.append(Row("live", self._clip(text), stream_id=sid))
@@ -134,6 +143,16 @@ class CaptionModel:
             elif st.get("lag_ms", 0) > 1500:
                 out.append(f"{st['lag_ms'] / 1000:.1f} s behind")
         return " · ".join(dict.fromkeys(out))
+
+    def speakers(self) -> list[tuple[str, str, str]]:
+        """(stream_id, label, shown name) of every speaker in the recent lines, newest first."""
+        seen, out = set(), []
+        for seg in reversed(self.segs.values()):
+            key = (seg["stream_id"], seg["speaker"])
+            if key not in seen and seg["speaker"].startswith("SPEAKER_") and seg["speaker"] != "SPEAKER_??":
+                seen.add(key)
+                out.append((key[0], key[1], self.names.get(key[0], {}).get(key[1], key[1])))
+        return out
 
     def chip(self) -> str:
         """Small status text: feed name, paused, lag warning, offline."""

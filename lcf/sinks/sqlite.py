@@ -15,7 +15,7 @@ import time
 import uuid
 from pathlib import Path
 
-from lcf.events import Commit, Feeds, Relabel
+from lcf.events import Commit, Feeds, Relabel, SpeakerNames
 
 log = logging.getLogger(__name__)
 
@@ -49,6 +49,14 @@ CREATE TABLE IF NOT EXISTS segments (
     PRIMARY KEY (session_id, seg_id)
 );
 CREATE INDEX IF NOT EXISTS segments_time ON segments (session_id, t0);
+CREATE TABLE IF NOT EXISTS speaker_names (
+    session_id TEXT NOT NULL,
+    stream_id TEXT NOT NULL,
+    label TEXT NOT NULL,             -- SPEAKER_01 ...
+    name TEXT NOT NULL,
+    profile_id TEXT,
+    PRIMARY KEY (session_id, stream_id, label)
+);
 """
 
 
@@ -84,7 +92,7 @@ class SqliteSink:
 
     # sink API (engine thread) -----------------------------------------------------------------
     def emit(self, ev) -> None:
-        if isinstance(ev, (Commit, Relabel, Feeds)):
+        if isinstance(ev, (Commit, Relabel, Feeds, SpeakerNames)):
             try:
                 self._q.put(ev, timeout=2.0)       # captions must not be lost; the disk is fast
             except queue.Full:
@@ -152,6 +160,10 @@ class SqliteSink:
         elif isinstance(ev, Relabel):
             db.executemany("UPDATE segments SET speaker = ? WHERE session_id = ? AND seg_id = ?",
                            [(ev.new_speaker, sid, s) for s in ev.seg_ids])
+        elif isinstance(ev, SpeakerNames):
+            db.execute("DELETE FROM speaker_names WHERE session_id = ? AND stream_id = ?", (sid, ev.stream_id))
+            db.executemany("INSERT INTO speaker_names (session_id, stream_id, label, name, profile_id) VALUES (?, ?, ?, ?, ?)",
+                           [(sid, ev.stream_id, lab, n.name, n.profile_id) for lab, n in ev.names.items()])
         elif isinstance(ev, Feeds):
             now = ev.t_emit
             current = {f.stream_id: f for f in ev.feeds}

@@ -68,3 +68,13 @@ client_queue = 500              # events buffered per slow client (tentative/sta
 # Browser pages may not connect; only our extensions (and local programs, which send no Origin).
 allowed_origins = ["moz-extension://*", "chrome-extension://*"]
 sessions_db = "~/.local/share/lcf/sessions.db"
+
+[speakers]
+# Click a speaker label to name them; their voice is remembered (locally) and recognised in later
+# sessions. Voice fingerprints: NeMo TitaNet-small on the CPU (0 VRAM, ~40 ms each).
+enabled = true
+model = "speaker-emb/nemo_en_titanet_small.onnx"
+threshold = 0.45                # accept a saved voice at this similarity (strangers scored < 0.40)
+margin = 0.05                   # ...and only if clearly ahead of the next saved voice
+first_decision_s = 3.0          # clean (one person only) speech before the first attempt
+update_every_s = 6.0            # then re-check / learn every this much more clean speech

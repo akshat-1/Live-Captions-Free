@@ -1,0 +1,258 @@
+"""Name speakers and recognise them again (Milestone 4).
+
+For each stream, every diarizer label (SPEAKER_01, ...) is a *cluster*. The identifier collects the
+cluster's **clean** speech - committed words where that speaker clearly talks and nobody else does
+(spec: never learn from overlapped speech) - and turns it into voice fingerprints:
+
+* after `first_decision_s` (3 s) of clean speech: first fingerprint -> compare with saved voices;
+  a saved voice is accepted only above `threshold` and `margin` ahead of the runner-up
+  (conservative: an unknown voice stays "Speaker N");
+* then every `update_every_s` (6 s) more: refine the cluster's fingerprint and re-check;
+* when the user names a label (click on the pill), that cluster's voice is saved under the name
+  (or added to an existing person with that name) and always wins over automatic matches;
+* saved voices learn only from confident, clean speech (bounded running mean).
+
+All work happens on one worker thread; the engine only enqueues events. Names are published as
+`SpeakerNames` events; captions keep their SPEAKER_xx labels.
+"""
+from __future__ import annotations
+
+import logging
+import queue
+import threading
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from lcf.events import Commit, SpeakerName, SpeakerNames
+from lcf.fusion.aligner import SpeakerTimeline
+
+log = logging.getLogger(__name__)
+SR = 16000
+MAX_EMBED_S = 12.0
+
+
+@dataclass
+class Cluster:
+    label: str
+    pieces: list[np.ndarray] = field(default_factory=list)
+    pending_s: float = 0.0
+    clean_s: float = 0.0
+    centroid: np.ndarray | None = None       # mean of this session's fingerprints (unit)
+    n_emb: int = 0
+    profile_id: str | None = None
+    score: float = 0.0
+    manual: bool = False
+
+
+@dataclass
+class _Stream:
+    timeline: SpeakerTimeline
+    clusters: dict[str, Cluster] = field(default_factory=dict)
+    seg_done: dict[str, float] = field(default_factory=dict)   # seg_id -> words processed up to t1
+
+
+def label_index(label: str) -> int | None:
+    if label.startswith("SPEAKER_") and label[8:].isdigit():
+        return int(label[8:]) - 1
+    return None
+
+
+class SpeakerIdentifier:
+    def __init__(self, cfg, embedder, store, get_audio, emit, max_speakers: int = 4) -> None:
+        self.cfg, self.emb, self.store = cfg, embedder, store
+        self.get_audio, self.emit = get_audio, emit
+        self.max_speakers = max_speakers
+        self.streams: dict[str, _Stream] = {}
+        self.last: dict[str, SpeakerNames] = {}           # latest names per stream (for new clients)
+        self.n_embeddings = 0
+        self.history: list[dict] = []                     # recognitions, for reports (bounded)
+        self._q: queue.Queue = queue.Queue(maxsize=4000)
+        self._t = threading.Thread(target=self._run, name="speakers", daemon=True)
+        self._t.start()
+
+    # ---- engine side (any thread, never blocks long) -------------------------------------------
+    def on_diar(self, sid: str, frames) -> None:
+        self._put(("diar", sid, frames))
+
+    def on_commit(self, ev: Commit) -> None:
+        if label_index(ev.speaker) is not None:
+            self._put(("commit", ev))
+
+    def forget_stream(self, sid: str) -> None:
+        self._put(("drop", sid))
+
+    def name(self, sid: str, label: str, name: str, timeout: float = 5.0) -> dict:
+        """Name (or, with an empty name, un-name) a label on a stream; returns the result."""
+        done: dict = {}
+        ev = threading.Event()
+        self._q.put(("name", sid, label, name, done, ev))
+        if not ev.wait(timeout):
+            raise TimeoutError("speaker naming timed out")
+        if "error" in done:
+            raise ValueError(done["error"])
+        return done
+
+    def flush(self, timeout: float = 10.0) -> None:
+        """Wait until everything queued so far has been processed (tests, shutdown)."""
+        ev = threading.Event()
+        self._q.put(("sync", ev))
+        ev.wait(timeout)
+
+    def stop(self) -> None:
+        self._q.put(None)
+        self._t.join(timeout=5)
+
+    def _put(self, item) -> None:
+        try:
+            self._q.put_nowait(item)
+        except queue.Full:
+            log.warning("speaker identifier is behind; dropping %s", item[0])
+
+    # ---- worker -----------------------------------------------------------------------------
+    def _run(self) -> None:
+        while True:
+            item = self._q.get()
+            if item is None:
+                return
+            try:
+                kind = item[0]
+                if kind == "diar":
+                    self._stream(item[1]).timeline.add(item[2])
+                elif kind == "commit":
+                    self._commit(item[1])
+                elif kind == "name":
+                    _, sid, label, name, done, ev = item
+                    try:
+                        done.update(self._name(sid, label, name))
+                    except Exception as e:      # report to the caller, keep running
+                        done["error"] = str(e)
+                    ev.set()
+                elif kind == "drop":
+                    self.streams.pop(item[1], None)
+                    self.last.pop(item[1], None)
+                elif kind == "sync":
+                    item[1].set()
+            except Exception:
+                log.exception("speaker identifier failed on %s", item[0])
+
+    def _stream(self, sid: str) -> _Stream:
+        st = self.streams.get(sid)
+        if st is None:
+            st = self.streams[sid] = _Stream(SpeakerTimeline(self.max_speakers, keep_s=60.0))
+        return st
+
+    def _commit(self, ev: Commit) -> None:
+        st = self._stream(ev.stream_id)
+        done = st.seg_done.get(ev.seg_id, float("-inf"))
+        words = [w for w in ev.words if w.t0 >= done - 1e-6]
+        if not words:
+            return
+        st.seg_done[ev.seg_id] = words[-1].t1
+        if len(st.seg_done) > 500:                       # bounded
+            for k in list(st.seg_done)[:250]:
+                st.seg_done.pop(k)
+        cl = st.clusters.setdefault(ev.speaker, Cluster(ev.speaker))
+        idx = label_index(ev.speaker)
+        # merge words into spans (small gaps inside a sentence), keep clean ones
+        spans, cur = [], [words[0].t0, words[0].t1]
+        for w in words[1:]:
+            if w.t0 - cur[1] <= 0.3:
+                cur[1] = w.t1
+            else:
+                spans.append(cur)
+                cur = [w.t0, w.t1]
+        spans.append(cur)
+        for t0, t1 in spans:
+            if t1 - t0 < self.cfg.min_piece_s:
+                continue
+            sc, covered = st.timeline.scores(t0, t1)
+            if covered < 0.8 * (t1 - t0) or idx >= sc.shape[0] or sc[idx] < 0.5:
+                continue
+            others = np.delete(sc, idx)
+            if others.size and others.max() >= self.cfg.clean_other_max:
+                continue                                  # overlapped speech: never learn from it
+            audio = self.get_audio(ev.stream_id, t0, t1)
+            if audio is None or audio.size < int(self.cfg.min_piece_s * SR):
+                continue
+            cl.pieces.append(audio)
+            cl.pending_s += audio.size / SR
+            cl.clean_s += audio.size / SR
+        need = self.cfg.first_decision_s if cl.n_emb == 0 else self.cfg.update_every_s
+        if cl.pending_s >= need:
+            x = np.concatenate(cl.pieces)[-int(MAX_EMBED_S * SR):]
+            cl.pieces, cl.pending_s = [], 0.0
+            e = self.emb.embed(x)
+            self.n_embeddings += 1
+            c = e if cl.centroid is None else cl.centroid * cl.n_emb + e
+            cl.centroid = c / max(float(np.linalg.norm(c)), 1e-9)
+            cl.n_emb += 1
+            self._decide(ev.stream_id, cl, e)
+
+    def _decide(self, sid: str, cl: Cluster, e: np.ndarray) -> None:
+        thr, margin = self.cfg.threshold, self.cfg.margin
+        if cl.manual and cl.profile_id:
+            p = self.store.get(cl.profile_id)
+            # learn the named voice - unless the diarizer label clearly drifted to someone else
+            if p is not None and (p.centroid is None or float(np.dot(p.centroid, e)) >= thr - 0.1):
+                self.store.update(cl.profile_id, e)
+            return
+        st = self.streams[sid]
+        taken = {c.profile_id: c for c in st.clusters.values() if c is not cl and c.profile_id}
+        best, s1, s2 = self.store.match(cl.centroid)
+        if best is not None and best.profile_id in taken:
+            other = taken[best.profile_id]
+            if other.manual or other.score >= s1:     # someone else already is this person
+                best, s1, s2 = self.store.match(cl.centroid, exclude=set(taken))
+            else:                                      # we are the better match: take it over
+                other.profile_id, other.score = None, 0.0
+        old = (cl.profile_id, round(cl.score, 2))
+        if best is not None and s1 >= thr and s1 - max(s2, -1.0) >= margin:
+            cl.profile_id, cl.score = best.profile_id, s1
+            if float(np.dot(best.centroid, e)) >= thr + 0.1:   # confident: let the voice adapt
+                self.store.update(best.profile_id, e)
+        elif cl.profile_id and s1 < thr - 0.05:
+            cl.profile_id, cl.score = None, 0.0
+        if (cl.profile_id, round(cl.score, 2)) != old:
+            if cl.profile_id:
+                self.history.append({"stream": sid, "label": cl.label, "name": self.store.get(cl.profile_id).name,
+                                     "score": round(cl.score, 3), "clean_s": round(cl.clean_s, 2), "n_emb": cl.n_emb})
+                del self.history[:-200]
+                log.info("[%s] %s recognised as %s (similarity %.2f after %.1f s clean speech)", sid,
+                         cl.label, self.store.get(cl.profile_id).name, cl.score, cl.clean_s)
+            self._publish(sid)
+
+    def _name(self, sid: str, label: str, name: str) -> dict:
+        if label_index(label) is None:
+            raise ValueError(f"not a speaker label: {label!r}")
+        st = self._stream(sid)
+        cl = st.clusters.setdefault(label, Cluster(label))
+        name = name.strip()
+        if not name:                                   # un-name: back to automatic
+            cl.profile_id, cl.score, cl.manual = None, 0.0, False
+            self._publish(sid)
+            return {"label": label, "name": None}
+        p = self.store.by_name(name)
+        if p is None:
+            p = self.store.create(name, cl.centroid)
+        elif cl.centroid is not None:
+            self.store.update(p.profile_id, cl.centroid)
+        for other in st.clusters.values():             # one person per stream
+            if other is not cl and other.profile_id == p.profile_id:
+                other.profile_id, other.score, other.manual = None, 0.0, False
+        cl.profile_id, cl.score, cl.manual = p.profile_id, 1.0, True
+        self._publish(sid)
+        return {"label": label, "name": p.name, "profile_id": p.profile_id,
+                "voice_known": p.centroid is not None}
+
+    def _publish(self, sid: str) -> None:
+        st = self.streams.get(sid)
+        names = {}
+        for cl in (st.clusters.values() if st else []):
+            p = self.store.get(cl.profile_id) if cl.profile_id else None
+            if p is not None:
+                names[cl.label] = SpeakerName(name=p.name, profile_id=p.profile_id, score=round(cl.score, 3),
+                                              source="user" if cl.manual else "auto")
+        ev = SpeakerNames(stream_id=sid, names=names)
+        self.last[sid] = ev
+        self.emit(ev)

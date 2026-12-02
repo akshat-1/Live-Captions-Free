@@ -123,15 +123,18 @@ class StreamingDiarizer(Protocol):
 class SpeakerProfile:
     profile_id: str
     name: str
-    centroid: np.ndarray
+    centroid: np.ndarray | None          # unit voice fingerprint; None until enough clean speech
     n_updates: int = 0
     meta: dict = field(default_factory=dict)
 
 
 class SpeakerProfileStore(Protocol):
-    def match(self, embedding: np.ndarray) -> tuple[SpeakerProfile | None, float]: ...
+    def match(self, embedding: np.ndarray, exclude: set[str] | None = None
+              ) -> tuple[SpeakerProfile | None, float, float]: ...   # best, score, runner-up score
+    def create(self, name: str, embedding: np.ndarray | None = None) -> SpeakerProfile: ...
     def update(self, profile_id: str, embedding: np.ndarray) -> None: ...
     def rename(self, profile_id: str, name: str) -> None: ...
+    def forget(self, profile_id: str) -> bool: ...
 
 
 CaptionEvent = Activity | Tentative | Commit | Relabel | Status

@@ -60,7 +60,11 @@ def load(db_path: str | Path, session: str = "last", stream_id: str | None = Non
     if stream_id:
         q += " AND stream_id = ?"
         args.append(stream_id)
+    names = {(st, lab): name for st, lab, name in
+             db.execute("SELECT stream_id, label, name FROM speaker_names WHERE session_id = ?", (sid,))}
     lines = [Line(*r) for r in db.execute(q + " ORDER BY t0", args).fetchall()]
+    for ln in lines:                       # show the names given to speakers in this session
+        ln.speaker = names.get((ln.stream_id, ln.speaker), ln.speaker)
     db.close()
     origin = lines[0].t0 if lines else 0.0
     if stream_id:

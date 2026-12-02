@@ -76,6 +76,20 @@ class OutputCfg(BaseModel):
     console: bool = True
 
 
+class SpeakersCfg(BaseModel):
+    """Naming speakers and recognising them in later sessions (voice fingerprints on the CPU)."""
+    enabled: bool = True
+    model: str = "speaker-emb/nemo_en_titanet_small.onnx"
+    threshold: float = 0.45          # cosine similarity to accept a saved voice (strangers < 0.40 in tests)
+    margin: float = 0.05             # ...and this far ahead of the second-best saved voice
+    first_decision_s: float = 3.0    # clean speech needed before the first recognition attempt
+    update_every_s: float = 6.0      # then re-check / learn after this much more clean speech
+    min_piece_s: float = 0.4         # shortest clean piece worth keeping
+    clean_other_max: float = 0.3     # "clean" = every other speaker below this probability
+    max_profile_weight: int = 30     # saved voice = running mean over at most this many updates
+    num_threads: int = 2
+
+
 class ServerCfg(BaseModel):
     host: str = "127.0.0.1"
     port: int = 8765
@@ -93,6 +107,7 @@ class Settings(BaseModel):
     fusion: FusionCfg = Field(default_factory=FusionCfg)
     output: OutputCfg = Field(default_factory=OutputCfg)
     server: ServerCfg = Field(default_factory=ServerCfg)
+    speakers: SpeakersCfg = Field(default_factory=SpeakersCfg)
     models: dict[str, Any] = Field(default_factory=dict)
 
     def asr_model_entry(self) -> dict[str, Any]:
