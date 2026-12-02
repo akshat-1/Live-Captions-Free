@@ -639,6 +639,7 @@ class App:
                 text = f"{shown}" if shown != label else f"{nice}  ·  name…"
                 act = m.addAction(text)
                 act.triggered.connect(lambda _=False, a=sid, b=label, c=shown: self.ask_name(a, b, c))
+        m.addAction("Custom words…").triggered.connect(self.edit_vocabulary)
         voices = styled_menu(m, "Saved voices")
         voices.aboutToShow.connect(lambda v=voices: self._fill_voices(v))
         m.addMenu(voices)
@@ -679,6 +680,26 @@ class App:
                                       "they have spoken clearly for a few seconds.", QSystemTrayIcon.Information, 5000)
         self.client.request({"op": "name_speaker", "stream_id": stream_id, "speaker": label,
                              "name": name.strip()}, done)
+
+    def edit_vocabulary(self) -> None:
+        """Names, products and jargon the captions should spell right (one per line)."""
+        def got(m: dict) -> None:
+            if not m.get("ok"):
+                return self._report(m)
+            r = m["result"]
+            text, ok = QInputDialog.getMultiLineText(
+                None, "Custom words", "Names, products and jargon to recognise — one per line.\n"
+                "They apply from the next sentence on.", "\n".join(r["terms"]))
+            if ok:
+                self.client.request({"op": "set_vocabulary", "terms": text.splitlines()}, self._vocab_saved)
+        self.client.request({"op": "vocabulary"}, got)
+
+    def _vocab_saved(self, m: dict) -> None:
+        if not m.get("ok"):
+            return self._report(m)
+        r = m["result"]
+        msg = f"{len(r['terms'])} custom words in use." if r["active"] else r["note"]
+        self.tray.showMessage("Live captions", msg, QSystemTrayIcon.Information, 4000)
 
     def _fill_voices(self, menu: QMenu) -> None:
         def got(m: dict) -> None:

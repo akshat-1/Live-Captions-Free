@@ -121,3 +121,15 @@ def test_store_running_mean_is_bounded(tmp_path):
     assert 0.2 < c[1] / c[0] < 0.5
     assert store.match(a)[0].profile_id == p.profile_id
     assert store.forget(p.profile_id) and store.match(a)[0] is None
+
+
+def test_vocabulary_cleaning_and_hotwords(tmp_path):
+    from lcf.asr import vocabulary as V
+    terms = V.save(["Akshat", " akshat ", "", "# comment", "Grafana  Cloud", "a/b", "x" * 99], tmp_path / "v.txt")
+    assert terms == ["Akshat", "Grafana Cloud", "a b"]
+    assert V.load(tmp_path / "v.txt") == terms
+    hw = V.hotwords(["Akshat", "kubernetes"]).split("/")
+    assert hw == ["Akshat", "akshat", "kubernetes", "Kubernetes"]
+    assert V.hotwords([]) is None
+    d = tmp_path / "m"; d.mkdir(); (d / "tokens.txt").write_text("<unk> 0\n▁t 1\nin 2\n")
+    assert V.ensure_bpe_vocab(d).read_text().splitlines() == ["<unk>\t0", "▁t\t-1", "in\t-2"]

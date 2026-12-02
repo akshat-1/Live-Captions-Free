@@ -40,12 +40,12 @@ def _run(settings, wav: str, duration: float | None, out: Path, tag: str):
 
 
 def run(settings, enroll: tuple[str, str], test: list[tuple[str, str]], strangers: list[tuple[str, str]],
-        out: Path, duration: float | None = None) -> dict:
+        out: Path, duration: float | None = None, enroll_duration: float | None = None) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     s = settings.model_copy(deep=True)
     s.server.sessions_db = str(Path(tempfile.mkdtemp(prefix="lcf-voices-")) / "voices.db")   # fresh voices
 
-    eng, ev = _run(s, enroll[0], duration, out, "enroll")
+    eng, ev = _run(s, enroll[0], enroll_duration, out, "enroll")
     sid = next(iter(eng.speakers.streams))
     named = {}
     for label, ref in _majority(ev, enroll[1]).items():
@@ -65,6 +65,8 @@ def run(settings, enroll: tuple[str, str], test: list[tuple[str, str]], stranger
             rows.append({"label": label, "truth": ref, "named": h["name"] if h else None,
                          "correct": bool(h and h["name"] == ref), "clean_s": h["clean_s"] if h else None,
                          "score": h["score"] if h else None,
+                         "closest": None if h else getattr(eng.speakers.streams[next(iter(eng.speakers.streams))]
+                                                           .clusters.get(label), "best", None),
                          "wrong_later": [x["name"] for x in eng.speakers.history
                                          if x["label"] == label and x["name"] != ref]})
         report["tests"].append({"meeting": Path(wav).stem, "speakers": rows})
@@ -82,14 +84,23 @@ def gate_rows(rep: dict) -> list[tuple[str, str, bool | None]]:
                  all(v["voice_known"] for v in rep["enrolled"].values()) and bool(rep["enrolled"])))
     for t in rep["tests"]:
         sp = t["speakers"]
-        ok = [r for r in sp if r["correct"]]
-        fast = [r for r in ok if r["clean_s"] is not None and r["clean_s"] <= 3.5]
+        # per real person: recognised if any diarizer label of theirs got their name (the diarizer
+        # sometimes splits one person over two labels; only one of them may carry the name)
+        people: dict[str, dict | None] = {}
+        for r in sp:
+            best = people.get(r["truth"])
+            if r["correct"] and (best is None or r["clean_s"] < best["clean_s"]):
+                people[r["truth"]] = r
+            else:
+                people.setdefault(r["truth"], None)
+        ok = {p: r for p, r in people.items() if r}
+        fast = [r for r in ok.values() if r["clean_s"] <= 3.5]
         wrong = [r for r in sp if (r["named"] and not r["correct"]) or r["wrong_later"]]
-        detail = "; ".join(f"{r['truth']}: {r['named'] or '-'}"
-                           + (f" after {r['clean_s']:.1f} s ({r['score']:.2f})" if r["named"] else "") for r in sp)
-        rows.append((f"{t['meeting']}: returning speakers recognised", f"{len(ok)}/{len(sp)} — {detail}",
-                     len(ok) == len(sp)))
-        rows.append((f"{t['meeting']}: recognised within 3 s of clean speech", f"{len(fast)}/{len(sp)}", None))
+        detail = "; ".join(f"{p}: " + (f"after {r['clean_s']:.1f} s ({r['score']:.2f})" if r else "not recognised")
+                           for p, r in sorted(people.items()))
+        rows.append((f"{t['meeting']}: returning people recognised", f"{len(ok)}/{len(people)} — {detail}",
+                     len(ok) == len(people)))
+        rows.append((f"{t['meeting']}: recognised within 3 s of clean speech", f"{len(fast)}/{len(people)}", None))
         rows.append((f"{t['meeting']}: wrong names", f"{len(wrong)}", not wrong))
     for st in rep["strangers"]:
         rows.append((f"{st['meeting']} (other people): nobody named",

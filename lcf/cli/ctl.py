@@ -7,6 +7,8 @@
   lcf-ctl status | watch             watch prints committed caption lines
   lcf-ctl export [--format md|srt|vtt] [--session last] [-o FILE]
   lcf-ctl sessions
+  lcf-ctl vocab list|add|remove|clear [WORDS...]   custom words (names, products, jargon)
+  lcf-ctl voices [forget NAME]       saved speaker voices
   lcf-ctl install-shortcuts          KDE global shortcuts: Meta+Ctrl+C show/hide captions,
                                      Meta+Ctrl+P pause/resume, Meta+Ctrl+U unlock to move the bar
 """
@@ -65,6 +67,12 @@ def main(argv: list[str] | None = None) -> None:
     ex.add_argument("--feed", help="only this stream (times relative to when it was attached)")
     ex.add_argument("-o", "--output")
     sub.add_parser("sessions")
+    vo = sub.add_parser("vocab", help="custom words: names, products, jargon")
+    vo.add_argument("action", choices=["list", "add", "remove", "clear"])
+    vo.add_argument("words", nargs="*", help='e.g. Akshat "Grafana Cloud" Kubernetes')
+    vs = sub.add_parser("voices", help="saved speaker voices")
+    vs.add_argument("action", nargs="?", choices=["list", "forget"], default="list")
+    vs.add_argument("name", nargs="?")
     sh = sub.add_parser("install-shortcuts")
     sh.add_argument("--remove", action="store_true")
     a = p.parse_args(argv)
@@ -105,6 +113,27 @@ def main(argv: list[str] | None = None) -> None:
                     cur = m
         except KeyboardInterrupt:
             pass
+        return
+    if a.cmd == "vocab":
+        op = {"list": "vocabulary", "add": "add_words", "remove": "remove_words", "clear": "set_vocabulary"}[a.action]
+        r = call(port, {"op": op, "words": a.words, "terms": []})
+        print("\n".join(r["terms"]) if r["terms"] else "(no custom words)")
+        if r.get("note"):
+            print("note:", r["note"])
+        return
+    if a.cmd == "voices":
+        voices = call(port, {"op": "voices"})
+        if a.action == "forget":
+            hit = [v for v in voices if v["name"].lower() == (a.name or "").lower()]
+            if not hit:
+                raise SystemExit(f"no saved voice named {a.name!r}")
+            call(port, {"op": "forget_voice", "profile_id": hit[0]["profile_id"]})
+            print(f"forgot {hit[0]['name']}")
+            return
+        for v in voices:
+            print(f"{v['name']:24s} {'voice saved' if v['voice_known'] else 'not heard yet'} ({v['updates']} updates)")
+        if not voices:
+            print("(no saved voices: click a speaker label on the caption bar to name someone)")
         return
     req: dict
     if a.cmd == "list":

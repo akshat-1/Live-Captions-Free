@@ -223,6 +223,10 @@ class Engine:
         for st in new:                         # register streams up front with their timing mode
             self._register(st)
         self.speakers = self._build_speakers(settings, max_spk)
+        self.vocabulary: list[str] = []                 # custom words (hotwords) for new utterances
+        if settings.vocabulary.enabled:
+            from lcf.asr import vocabulary as V
+            self.vocabulary = V.load(settings.vocabulary.file or None)
         if persistent and diar_factory is not None and not self._diar_pool and \
                 not any(st.diar for st in new):
             self._release_diar(self._take_diar())   # load the diarizer now, not at first attach
@@ -257,6 +261,17 @@ class Engine:
             return None                              # already overwritten / not there yet
         return x
 
+    def set_vocabulary(self, terms: list[str], save: bool = True) -> list[str]:
+        """Replace the custom words; the next utterance on every feed uses them."""
+        from lcf.asr import vocabulary as V
+        terms = V.save(terms, self.s.vocabulary.file or None) if save else V.clean(terms)
+        self.vocabulary = terms
+        return terms
+
+    @property
+    def vocabulary_active(self) -> bool:
+        return bool(getattr(self.asr, "supports_hotwords", False))
+
     def name_speaker(self, stream_id: str, label: str, name: str) -> dict:
         if self.speakers is None:
             raise ValueError("speaker naming is off (voice model missing or [speakers] enabled = false)")
@@ -290,7 +305,10 @@ class Engine:
     def _make_stream(self, src: AudioVideoSource) -> StreamState:
         local = src.channel == "local"
         st = StreamState(
-            source=src, ring=RingBuffer(int(self.s.audio.ring_seconds * SR)),
+            # max-speed replays run far ahead of real time: keep 5 min so audio of a line is still
+            # there when it is committed (speaker voices are taken from it); live feeds need 30 s
+            source=src, ring=RingBuffer(int((self.s.audio.ring_seconds if src.realtime
+                                             else max(self.s.audio.ring_seconds, 300.0)) * SR)),
             timeline=StreamTimeline(self.clock, SR, self.s.audio.max_drift_ms / 1000,
                                     self.s.audio.drift_window_s, realtime=src.realtime),
             vad=self._vad_factory(), local=local,
@@ -461,7 +479,7 @@ class Engine:
         if d.started_at is not None:
             st.utt_n += 1
             st.utt_id = f"{sid}-u{st.utt_n}"
-            st.session = self.asr.new_session(st.timeline.time_of(d.started_at))
+            st.session = self.asr.new_session(st.timeline.time_of(d.started_at), self.vocabulary or None)
             onset = st.timeline.time_of(d.started_at + st.vad.preroll)
             st.speech_onsets.append(onset)
             self._put(("activity", sid, st.utt_id, "start", onset, st.local))   # "speaking…" marker
@@ -479,7 +497,7 @@ class Engine:
                 self._end_utterance(sid, st, discard=False)      # keep memory bounded
                 st.utt_n += 1
                 st.utt_id = f"{sid}-u{st.utt_n}"
-                st.session = self.asr.new_session(now)
+                st.session = self.asr.new_session(now, self.vocabulary or None)
                 self._put(("activity", sid, st.utt_id, "start", now, st.local))   # still speaking
 
     def _end_utterance(self, sid: str, st: StreamState, discard: bool) -> None:

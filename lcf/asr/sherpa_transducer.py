@@ -48,10 +48,10 @@ def tokens_to_words(tokens: list[str], times: list[float], t_offset: float,
 
 
 class SherpaSession:
-    def __init__(self, engine: "SherpaTransducerASR", t_start: float) -> None:
+    def __init__(self, engine: "SherpaTransducerASR", t_start: float, hotwords: str | None = None) -> None:
         self._eng = engine
         self._rec = engine.recognizer
-        self._stream = self._rec.create_stream()
+        self._stream = self._rec.create_stream(hotwords) if hotwords else self._rec.create_stream()
         self.t_start = t_start
         self._n = 0
         self._last_key: tuple[int, int] = (-1, -1)
@@ -105,7 +105,8 @@ class SherpaTransducerASR:
     def __init__(self, model_dir: str | Path, file_suffix: str = ".onnx", provider: str = "cuda",
                  num_threads: int = 2, chunk_s: float = 0.16, tail_pad_s: float = 0.48,
                  model_type: str = "nemo_transducer", name: str = "sherpa-transducer",
-                 languages: list[str] | None = None) -> None:
+                 languages: list[str] | None = None, decoding: str = "greedy_search",
+                 hotwords_score: float = 1.5) -> None:
         import sherpa_onnx as so  # imported late so CUDA libs can be preloaded first
 
         d = Path(model_dir)
@@ -118,15 +119,28 @@ class SherpaTransducerASR:
         self.chunk_s = chunk_s
         self.tail_pad_s = tail_pad_s
         self.provider = provider
+        self.decoding = decoding
+        extra = {}
+        if decoding == "modified_beam_search":          # needed for custom vocabulary (hotwords)
+            from lcf.asr.vocabulary import ensure_bpe_vocab
+            extra = dict(modeling_unit="bpe", bpe_vocab=str(ensure_bpe_vocab(d)), hotwords_score=hotwords_score)
         self.recognizer = so.OnlineRecognizer.from_transducer(
             encoder=str(files["encoder"]), decoder=str(files["decoder"]), joiner=str(files["joiner"]),
             tokens=str(d / "tokens.txt"), num_threads=num_threads, sample_rate=SR,
-            provider=provider, model_type=model_type, decoding_method="greedy_search",
-            enable_endpoint_detection=False,
+            provider=provider, model_type=model_type, decoding_method=decoding,
+            enable_endpoint_detection=False, **extra,
         )
 
+    @property
+    def supports_hotwords(self) -> bool:
+        return self.decoding == "modified_beam_search"
+
     def new_session(self, t_start: float, hotwords: list[str] | None = None) -> SherpaSession:
-        return SherpaSession(self, t_start)
+        hw = None
+        if hotwords and self.supports_hotwords:
+            from lcf.asr.vocabulary import hotwords as to_string
+            hw = to_string(hotwords)
+        return SherpaSession(self, t_start, hw)
 
 
 def build_from_settings(settings) -> SherpaTransducerASR:
@@ -142,4 +156,12 @@ def build_from_settings(settings) -> SherpaTransducerASR:
         chunk_s=settings.asr.chunk_ms / 1000, tail_pad_s=settings.asr.tail_pad_ms / 1000,
         model_type=entry.get("model_type", "nemo_transducer"),
         name=entry.get("display_name", "asr"), languages=entry.get("languages"),
+        decoding=decoding_for(settings), hotwords_score=settings.asr.hotwords_score,
     )
+
+
+def decoding_for(settings) -> str:
+    d = settings.asr.decoding
+    if d == "auto":
+        return "modified_beam_search" if settings.vocabulary.enabled else "greedy_search"
+    return d

@@ -28,6 +28,8 @@ hangover_ms = 300               # how long speech must be absent before the gate
 min_speech_ms = 120             # ignore blips shorter than this
 
 [asr]
+decoding = "auto"               # auto = beam search when custom words are on (~10% more compute)
+hotwords_score = 2.0            # how strongly custom words are preferred
 chunk_ms = 160                  # must match the exported model (80/160/560/1120 variants)
 tail_pad_ms = 480               # silence fed after speech ends so the last words are flushed
 max_utterance_s = 25            # force a reset of very long utterances to keep memory bounded
@@ -76,5 +78,12 @@ enabled = true
 model = "speaker-emb/nemo_en_titanet_small.onnx"
 threshold = 0.45                # accept a saved voice at this similarity (strangers scored < 0.40)
 margin = 0.05                   # ...and only if clearly ahead of the next saved voice
-first_decision_s = 3.0          # clean (one person only) speech before the first attempt
+first_decision_s = 2.0          # clean (one person only) speech before the first attempt...
+early_threshold = 0.50          # ...which needs this higher similarity (AMI: 75% named, 0 wrong)
 update_every_s = 6.0            # then re-check / learn every this much more clean speech
+
+[vocabulary]
+# Custom words (names, products, jargon), one per line in ~/.config/lcf/vocabulary.txt; edit from
+# the caption bar (••• -> Custom words) or `lcf-ctl vocab add ...`. Changes apply to the next sentence.
+enabled = true
+file = ""

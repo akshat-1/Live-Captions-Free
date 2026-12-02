@@ -46,6 +46,14 @@ class AsrCfg(BaseModel):
     max_utterance_s: float = 25
     provider: str = "cuda"
     num_threads: int = 2
+    # greedy_search | modified_beam_search | auto (= beam search when custom vocabulary is on)
+    decoding: str = "auto"
+    hotwords_score: float = 2.0          # how strongly custom words are preferred
+
+
+class VocabularyCfg(BaseModel):
+    enabled: bool = True
+    file: str = ""                       # "" = ~/.config/lcf/vocabulary.txt
 
 
 class DiarCfg(BaseModel):
@@ -82,7 +90,8 @@ class SpeakersCfg(BaseModel):
     model: str = "speaker-emb/nemo_en_titanet_small.onnx"
     threshold: float = 0.45          # cosine similarity to accept a saved voice (strangers < 0.40 in tests)
     margin: float = 0.05             # ...and this far ahead of the second-best saved voice
-    first_decision_s: float = 3.0    # clean speech needed before the first recognition attempt
+    first_decision_s: float = 2.0    # clean speech needed before the first recognition attempt...
+    early_threshold: float = 0.50    # ...which must clear this stricter bar (2 s: 75% right, 0 wrong)
     update_every_s: float = 6.0      # then re-check / learn after this much more clean speech
     min_piece_s: float = 0.4         # shortest clean piece worth keeping
     clean_other_max: float = 0.3     # "clean" = every other speaker below this probability
@@ -108,6 +117,7 @@ class Settings(BaseModel):
     output: OutputCfg = Field(default_factory=OutputCfg)
     server: ServerCfg = Field(default_factory=ServerCfg)
     speakers: SpeakersCfg = Field(default_factory=SpeakersCfg)
+    vocabulary: VocabularyCfg = Field(default_factory=VocabularyCfg)
     models: dict[str, Any] = Field(default_factory=dict)
 
     def asr_model_entry(self) -> dict[str, Any]:

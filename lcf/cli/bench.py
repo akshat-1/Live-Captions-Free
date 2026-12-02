@@ -80,7 +80,8 @@ def main(argv: list[str] | None = None) -> None:
     spk.add_argument("--enroll", nargs=2, required=True, metavar=("WAV", "RTTM"))
     spk.add_argument("--test", nargs=2, action="append", default=[], metavar=("WAV", "RTTM"))
     spk.add_argument("--strangers", nargs=2, action="append", default=[], metavar=("WAV", "RTTM"))
-    spk.add_argument("--duration", type=float, help="only the first N seconds of each meeting")
+    spk.add_argument("--duration", type=float, help="only the first N seconds of each test meeting")
+    spk.add_argument("--enroll-duration", type=float, help="only the first N seconds of the enrolment meeting")
 
     for sp in (g1, g2, sc, lv, spk):
         sp.add_argument("--config", help="TOML overriding config/default.toml")
@@ -182,7 +183,7 @@ def main(argv: list[str] | None = None) -> None:
         from lcf.bench import speakers as SP
         s = load_settings(a.config)
         rep = SP.run(s, tuple(a.enroll), [tuple(x) for x in a.test], [tuple(x) for x in a.strangers], out,
-                     a.duration)
+                     a.duration, a.enroll_duration)
         ok = table("Gate 4a — naming and recognising speakers", SP.gate_rows(rep))
         path = out / f"gate4a-{stamp}.json"
         M.dump(rep, path)

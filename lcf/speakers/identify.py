@@ -43,6 +43,7 @@ class Cluster:
     profile_id: str | None = None
     score: float = 0.0
     manual: bool = False
+    best: tuple | None = None                # (closest saved voice, similarity, runner-up) for reports
 
 
 @dataclass
@@ -67,6 +68,8 @@ class SpeakerIdentifier:
         self.last: dict[str, SpeakerNames] = {}           # latest names per stream (for new clients)
         self.n_embeddings = 0
         self.history: list[dict] = []                     # recognitions, for reports (bounded)
+        import collections
+        self.rejects: collections.Counter = collections.Counter()   # why speech wasn't used
         self._q: queue.Queue = queue.Queue(maxsize=4000)
         self._t = threading.Thread(target=self._run, name="speakers", daemon=True)
         self._t.start()
@@ -165,16 +168,24 @@ class SpeakerIdentifier:
         spans.append(cur)
         for t0, t1 in spans:
             if t1 - t0 < self.cfg.min_piece_s:
+                self.rejects["too_short"] += 1
                 continue
             sc, covered = st.timeline.scores(t0, t1)
-            if covered < 0.8 * (t1 - t0) or idx >= sc.shape[0] or sc[idx] < 0.5:
+            if covered < 0.8 * (t1 - t0):
+                self.rejects["no_diar_frames"] += 1
+                continue
+            if idx >= sc.shape[0] or sc[idx] < 0.5:
+                self.rejects["speaker_not_clear"] += 1
                 continue
             others = np.delete(sc, idx)
             if others.size and others.max() >= self.cfg.clean_other_max:
+                self.rejects["overlap"] += 1
                 continue                                  # overlapped speech: never learn from it
             audio = self.get_audio(ev.stream_id, t0, t1)
             if audio is None or audio.size < int(self.cfg.min_piece_s * SR):
+                self.rejects["audio_gone"] += 1
                 continue
+            self.rejects["used"] += 1
             cl.pieces.append(audio)
             cl.pending_s += audio.size / SR
             cl.clean_s += audio.size / SR
@@ -190,7 +201,9 @@ class SpeakerIdentifier:
             self._decide(ev.stream_id, cl, e)
 
     def _decide(self, sid: str, cl: Cluster, e: np.ndarray) -> None:
-        thr, margin = self.cfg.threshold, self.cfg.margin
+        # the very first fingerprint (2 s of speech) must clear a stricter bar than later ones
+        thr = self.cfg.early_threshold if cl.n_emb <= 1 else self.cfg.threshold
+        margin = self.cfg.margin
         if cl.manual and cl.profile_id:
             p = self.store.get(cl.profile_id)
             # learn the named voice - unless the diarizer label clearly drifted to someone else
@@ -206,12 +219,13 @@ class SpeakerIdentifier:
                 best, s1, s2 = self.store.match(cl.centroid, exclude=set(taken))
             else:                                      # we are the better match: take it over
                 other.profile_id, other.score = None, 0.0
+        cl.best = (best.name if best else None, round(s1, 3), round(s2, 3))
         old = (cl.profile_id, round(cl.score, 2))
         if best is not None and s1 >= thr and s1 - max(s2, -1.0) >= margin:
             cl.profile_id, cl.score = best.profile_id, s1
             if float(np.dot(best.centroid, e)) >= thr + 0.1:   # confident: let the voice adapt
                 self.store.update(best.profile_id, e)
-        elif cl.profile_id and s1 < thr - 0.05:
+        elif cl.profile_id and s1 < self.cfg.threshold - 0.05:
             cl.profile_id, cl.score = None, 0.0
         if (cl.profile_id, round(cl.score, 2)) != old:
             if cl.profile_id:

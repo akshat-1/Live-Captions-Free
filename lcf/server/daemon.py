@@ -238,6 +238,21 @@ class Daemon:
             if sid is None:
                 raise ValueError("no feed attached")
             return self.engine.name_speaker(sid, str(req["speaker"]), str(req.get("name", "")))
+        if op in ("vocabulary", "set_vocabulary", "add_words", "remove_words"):
+            eng = self.engine
+            terms = list(eng.vocabulary)
+            if op == "set_vocabulary":
+                terms = list(req.get("terms") or [])
+            elif op == "add_words":
+                terms += list(req.get("words") or [])
+            elif op == "remove_words":
+                drop = {w.strip().lower() for w in req.get("words") or []}
+                terms = [t for t in terms if t.lower() not in drop]
+            if op != "vocabulary":
+                terms = eng.set_vocabulary(terms)
+            return {"terms": terms, "active": eng.vocabulary_active,
+                    "note": None if eng.vocabulary_active else
+                    "custom words need [asr] decoding = \"auto\" or \"modified_beam_search\" (restart lcf-daemon)"}
         if op in ("voices", "forget_voice", "rename_voice"):
             spk = self.engine.speakers
             if spk is None:
