@@ -17,6 +17,7 @@ class PwNode:
     binary: str
     media_name: str             # e.g. tab title / "YouTube"
     state: str                  # running / idle / suspended
+    description: str = ""       # human name, e.g. "Built-in Audio Digital Microphone"
 
     @property
     def label(self) -> str:
@@ -60,7 +61,7 @@ def parse_pw_dump(objects: list[dict]) -> tuple[list[PwNode], dict[str, str]]:
             node_id=int(o["id"]), serial=int(p.get("object.serial", o["id"])), media_class=mc,
             node_name=p.get("node.name", ""), app_name=p.get("application.name", ""), pid=pid,
             binary=p.get("application.process.binary", ""), media_name=p.get("media.name", ""),
-            state=str(info.get("state", "")),
+            state=str(info.get("state", "")), description=p.get("node.description", ""),
         ))
     return nodes, defaults
 

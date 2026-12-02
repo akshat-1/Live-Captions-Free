@@ -321,7 +321,8 @@ class Engine:
                             "state": "paused" if st.paused else st.state, "detaching": st.detaching,
                             "pid": getattr(node, "pid", None),
                             "app": (getattr(node, "binary", "") or getattr(node, "app_name", "")) if node else
-                                   getattr(st.source, "app", "")})
+                                   getattr(st.source, "app", ""),
+                            "mic": getattr(st.source, "target", None) if st.local else None})
             return out
 
     def stop(self) -> None:

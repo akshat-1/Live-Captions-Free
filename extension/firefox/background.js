@@ -2,12 +2,11 @@
 // Firefox has no tabCapture, but it gives every tab its own PipeWire audio stream named after the
 // tab title, so "caption this tab" asks lcf-daemon to capture that stream (no audio passes
 // through the browser). Captions are relayed into the page by the content script.
-const PORT = 8765;
 const tabs = new Map();          // tabId -> {streamId, inpage}
 let browserName = "firefox";
 browser.runtime.getBrowserInfo().then((i) => { browserName = i.name || "firefox"; });
 
-const link = new DaemonLink(`ws://127.0.0.1:${PORT}/events`, onEvent, () => {});
+const link = new DaemonLink(onEvent, () => {});
 
 function localStreams() { return new Set(link.feeds.filter((f) => f.local).map((f) => f.stream_id)); }
 

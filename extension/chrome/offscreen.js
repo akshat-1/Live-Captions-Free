@@ -1,9 +1,8 @@
 // Offscreen document: captures the tab, keeps it audible, streams 16 kHz mono float32 audio to
 // lcf-daemon (/ingest) and relays caption events (/events) to the background worker.
-const PORT = 8765;
 let cap = null;   // {stream, playCtx, capCtx, ws, streamId}
 
-const link = new DaemonLink(`ws://127.0.0.1:${PORT}/events`,
+const link = new DaemonLink(
   (ev) => chrome.runtime.sendMessage({ target: "bg-event", ev }).catch(() => {}), () => {});
 
 async function startCapture(streamId, label) {
@@ -20,7 +19,8 @@ async function startCapture(streamId, label) {
   capCtx.createMediaStreamSource(stream).connect(node);
   const mute = capCtx.createGain(); mute.gain.value = 0; node.connect(mute).connect(capCtx.destination);
 
-  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ingest`);
+  if (!link.ok) throw new Error("lcf-daemon is not running (start it with: lcf-daemon)");
+  const ws = new WebSocket(`ws://127.0.0.1:${link.port}/ingest`);
   ws.binaryType = "arraybuffer";
   const attached = new Promise((resolve, reject) => {
     ws.onopen = () => ws.send(JSON.stringify({ label, sample_rate: 16000, format: "f32le" }));

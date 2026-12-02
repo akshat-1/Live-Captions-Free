@@ -56,7 +56,7 @@ def main(argv: list[str] | None = None) -> None:
     de = sub.add_parser("detach"); de.add_argument("stream_id", nargs="?", default="all")
     for c in ("pause", "resume"):
         sub.add_parser(c).add_argument("stream_id", nargs="?")
-    ov = sub.add_parser("overlay"); ov.add_argument("action", choices=["toggle", "show", "hide", "lock", "unlock", "bigger", "smaller"])
+    ov = sub.add_parser("overlay"); ov.add_argument("action", choices=["toggle", "show", "hide", "lock", "unlock", "bigger", "smaller", "menu"])
     sub.add_parser("status")
     sub.add_parser("watch")
     ex = sub.add_parser("export")
@@ -73,7 +73,8 @@ def main(argv: list[str] | None = None) -> None:
 
     from lcf.config import load_settings
     s = load_settings()
-    port = a.port or s.server.port
+    from lcf.server import discover
+    port = discover.client_port(a.port, s.server.port)
 
     if a.cmd == "export":
         from lcf.export import export

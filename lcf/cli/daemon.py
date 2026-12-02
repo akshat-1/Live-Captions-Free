@@ -44,6 +44,21 @@ def main(argv: list[str] | None = None) -> None:
     if a.log:
         from lcf.sinks.jsonl import JsonlSink
         extra.append(JsonlSink(a.log, s.output.log_dir))
+    from lcf.server import discover
+    host, want = s.server.host, s.server.port
+    if not discover.port_free(host, want):
+        if discover.is_lcf_daemon(host, want):
+            raise SystemExit(f"lcf-daemon is already running on port {want}. Use it (lcf-overlay, "
+                             f"lcf-ctl) or stop it first.")
+        if a.port:
+            raise SystemExit(f"port {want} is used by another program; pick another --port")
+        free = next((p for p in discover.PORT_RANGE if discover.port_free(host, p)), None)
+        if free is None:
+            raise SystemExit(f"ports {discover.PORT_RANGE.start}-{discover.PORT_RANGE.stop - 1} are all busy; "
+                             "use --port")
+        print(f"note: port {want} is used by another program; using {free} instead "
+              "(the overlay, lcf-ctl and the browser extension find it automatically)")
+        s.server.port = free
     d = Daemon(s, extra_sinks=extra, save_sessions=not a.no_save)
     for n in d.engine.notices:
         print(f"note: {n}", flush=True)
@@ -59,7 +74,11 @@ def main(argv: list[str] | None = None) -> None:
     loop = asyncio.new_event_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, d.stop)
-    loop.run_until_complete(d.serve())
+    discover.write(s.server.port)
+    try:
+        loop.run_until_complete(d.serve())
+    finally:
+        discover.clear()
 
 
 if __name__ == "__main__":

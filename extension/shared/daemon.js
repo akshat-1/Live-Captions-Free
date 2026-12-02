@@ -1,26 +1,43 @@
-// Connection to lcf-daemon's /events endpoint with automatic reconnect and request/reply.
+// Connection to lcf-daemon's /events endpoint: finds the daemon (it prefers port 8765 but moves to
+// the next free port up to 8784 when another program holds it), reconnects, request/reply.
 // Shared by the Firefox background page and the Chrome offscreen document.
+const LCF_PORTS = Array.from({ length: 20 }, (_, i) => 8765 + i);
+
 class DaemonLink {
-  constructor(url, onEvent, onState) {
-    this.url = url; this.onEvent = onEvent; this.onState = onState || (() => {});
+  constructor(onEvent, onState) {
+    this.onEvent = onEvent; this.onState = onState || (() => {});
     this.ws = null; this.ok = false; this.nextId = 1; this.waiting = new Map(); this.feeds = [];
+    this.port = LCF_PORTS[0]; this.tryIdx = 0;
     this.connect();
   }
+  get url() { return `ws://127.0.0.1:${this.port}/events`; }
   connect() {
     let ws;
-    try { ws = new WebSocket(this.url); } catch (e) { return this.retry(); }
+    try { ws = new WebSocket(this.url); } catch (e) { return this.next(); }
     this.ws = ws;
-    ws.onopen = () => { this.ok = true; this.onState(true); };
+    let hello = false;
     ws.onclose = () => {
       if (this.ws !== ws) return;
-      this.ok = false; this.onState(false);
-      for (const [, r] of this.waiting) r.reject(new Error("lcf-daemon disconnected"));
-      this.waiting.clear();
-      this.retry();
+      if (hello) {
+        this.ok = false; this.onState(false);
+        for (const [, r] of this.waiting) r.reject(new Error("lcf-daemon disconnected"));
+        this.waiting.clear();
+        this.tryIdx = 0;
+        setTimeout(() => this.connect(), 1500);      // same port first: it usually comes back
+      } else {
+        this.next();
+      }
     };
     ws.onerror = () => {};
     ws.onmessage = (m) => {
-      let ev; try { ev = JSON.parse(m.data); } catch (e) { return; }
+      let ev; try { ev = JSON.parse(m.data); } catch (e) { ev = null; }
+      if (!hello) {                                    // something else on this port: move on
+        if (ev && ev.type === "hello" && ev.schema === "lcf.v1") {
+          hello = true; this.ok = true; this.tryIdx = 0; this.onState(true);
+        } else { ws.close(); }
+        return;
+      }
+      if (!ev) return;
       if (ev.type === "reply") {
         const r = this.waiting.get(ev.id);
         if (r) { this.waiting.delete(ev.id); ev.ok ? r.resolve(ev.result) : r.reject(new Error(ev.error)); }
@@ -30,7 +47,12 @@ class DaemonLink {
       this.onEvent(ev);
     };
   }
-  retry() { setTimeout(() => this.connect(), 2000); }
+  next() {                                             // try the next port; pause after a full sweep
+    this.tryIdx += 1;
+    const wrapped = this.tryIdx % LCF_PORTS.length === 0;
+    this.port = LCF_PORTS[this.tryIdx % LCF_PORTS.length];
+    setTimeout(() => this.connect(), wrapped ? 3000 : 50);
+  }
   request(op, timeoutMs = 15000) {
     if (!this.ok) return Promise.reject(new Error("lcf-daemon is not running (start it with: lcf-daemon)"));
     const id = this.nextId++;

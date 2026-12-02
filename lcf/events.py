@@ -90,6 +90,7 @@ class FeedInfo(BaseModel):
     state: str = "attached"
     pid: int | None = None          # process playing the audio (lets the overlay dock to its window)
     app: str = ""                   # its application / binary name, e.g. "firedragon", "mpv"
+    mic: str | None = None          # local feeds: the PipeWire source name (None = default mic)
 
 
 class Feeds(_Base):

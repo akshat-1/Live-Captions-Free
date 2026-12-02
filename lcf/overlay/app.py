@@ -4,8 +4,11 @@ Runs on the system Python with PySide6 (no engine dependencies). On KDE/wlroots 
 layer-shell surface on the *overlay* layer, so it stays above fullscreen video; elsewhere it is a
 frameless always-on-top window.
 
-Move it any time by dragging the grip (the dots on its left edge) up or down; double-click the
-grip to reset. The rest of the bar is click-through: clicks go to the video underneath.
+Minimal by design: just the captions, a grip on the left (drag up/down to move, double-click to
+reset) and a "•••" button on the right that opens the picker: which app to caption (every app
+playing audio is listed), your microphone as "You", pause, text size, hide. With nothing attached
+the whole bar is a "Choose what to caption" button. Everything else is click-through: clicks go to
+the video underneath.
 When the attached feed is an app with a window (KDE), the bar docks to the bottom of that window:
 it follows the window when it moves, resizes or goes fullscreen, and the drag sets how high above
 the window's bottom edge it sits. Unlocked mode (tray menu, `lcf-ctl overlay unlock`) makes the
@@ -21,11 +24,11 @@ import os
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QPointF, QRect, Qt, QTimer, QUrl
+from PySide6.QtCore import QPoint, QPointF, QRect, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap, QRegion
 from PySide6.QtWebSockets import QWebSocket
 from PySide6.QtWidgets import (QApplication, QFileDialog, QInputDialog, QLabel, QMenu,
-                               QSystemTrayIcon)
+                               QSystemTrayIcon, QWidgetAction)
 
 from lcf.overlay.layershell import (ANCHOR_BOTTOM, ANCHOR_LEFT, KBD_NONE, KBD_ON_DEMAND,
                                     LAYER_OVERLAY, LayerShell)
@@ -57,11 +60,11 @@ def save_conf(d: dict) -> None:
 class Client:
     """Reconnecting WebSocket client for ws://127.0.0.1:PORT/events with request/reply."""
 
-    def __init__(self, url: str, on_event, on_connected) -> None:
-        self.url, self.on_event, self.on_connected = url, on_event, on_connected
+    def __init__(self, url: str, on_event, on_connected, port_fn=None) -> None:
+        self.url, self.on_event, self.on_connected, self.port_fn = url, on_event, on_connected, port_fn
+        self._hello = False
         self.ws = QWebSocket()
         self.ws.textMessageReceived.connect(self._msg)
-        self.ws.connected.connect(lambda: self.on_connected(True))
         self.ws.disconnected.connect(self._lost)
         self._ids = itertools.count(1)
         self._cb: dict[int, object] = {}
@@ -69,10 +72,15 @@ class Client:
         self._retry.timeout.connect(self.open)
 
     def open(self) -> None:
+        if self.port_fn is not None:                 # re-discover: the daemon may have moved
+            self.url = f"ws://127.0.0.1:{self.port_fn()}/events"
+        self._hello = False
         self.ws.open(QUrl(self.url))
 
     def _lost(self) -> None:
-        self.on_connected(False)
+        if self._hello:
+            self.on_connected(False)
+        self._hello = False
         self._cb.clear()
         self._retry.start()
 
@@ -80,6 +88,13 @@ class Client:
         try:
             m = json.loads(raw)
         except ValueError:
+            return
+        if not self._hello:                      # only an lcf-daemon counts as connected
+            if m.get("type") == "hello" and m.get("schema") == "lcf.v1":
+                self._hello = True
+                self.on_connected(True)
+            else:
+                self.ws.close()
             return
         if m.get("type") == "reply":
             cb = self._cb.pop(m.get("id"), None)
@@ -95,9 +110,52 @@ class Client:
         self.ws.sendTextMessage(json.dumps(dict(op, id=rid)))
 
 
+MENU_STYLE = """
+QMenu { background: #141417; color: #e7e7ea; border: 1px solid #2b2b31; border-radius: 12px;
+        padding: 6px; font-size: 14px; }
+QMenu::item { padding: 7px 18px 7px 12px; border-radius: 7px; margin: 1px 0; }
+QMenu::item:selected { background: #2b2b33; }
+QMenu::item:disabled { color: #6b6b75; }
+QMenu::section { color: #8b8b95; font-size: 11px; padding: 8px 12px 4px; background: transparent; }
+QMenu::separator { height: 1px; background: #26262c; margin: 6px 8px; }
+QMenu::indicator { width: 16px; height: 16px; margin-left: 4px; }
+QMenu::right-arrow { margin-right: 6px; }
+"""
+
+
+def mic_name(label: str) -> str:
+    """'Raptor Lake-P/U/H cAVS Digital Microphone' -> 'Digital microphone' (chipset names say
+    nothing to people); other names (headsets, USB mics) are kept, shortened."""
+    words = label.split()
+    if len(words) > 2 and words[-1].lower() == "microphone":
+        return f"{words[-2]} microphone"
+    return label if len(label) <= 40 else label[:39] + "…"
+
+
+def menu_header(menu: QMenu, text: str) -> None:
+    """Small grey heading inside a menu (QMenu sections lose their titles under stylesheets)."""
+    lab = QLabel(text)
+    lab.setStyleSheet("color:#8b8b95;font-size:11px;font-weight:600;letter-spacing:1px;"
+                      "padding:8px 12px 3px;background:transparent")
+    act = QWidgetAction(menu)
+    act.setDefaultWidget(lab)
+    act.setEnabled(False)
+    menu.addAction(act)
+
+
+def styled_menu(parent=None, title: str = "") -> QMenu:
+    m = QMenu(title, parent)
+    m.setStyleSheet(MENU_STYLE)
+    m.setAttribute(Qt.WA_TranslucentBackground)
+    m.setWindowFlags(m.windowFlags() | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
+    return m
+
+
 class CaptionBar(QLabel):
     """The bar is a single top-level label: KWin effects such as "Rounded Corners" outline
     container windows but leave a bare label alone (checked on this laptop, 2026-12-01)."""
+
+    menu_requested = Signal(QPoint)            # "•••" clicked (global position for the popup)
 
     def __init__(self, conf: dict, model: CaptionModel) -> None:
         super().__init__()
@@ -122,6 +180,7 @@ class CaptionBar(QLabel):
 
     # ---- window placement -----------------------------------------------------------------
     GRIP = 26                                  # px: drag handle on the left edge
+    BTN = 34                                   # px: "•••" button on the right edge
 
     def _screen(self):
         return (self.screen() or QApplication.primaryScreen()).geometry()
@@ -145,6 +204,11 @@ class CaptionBar(QLabel):
 
     def place(self) -> None:
         w, left, bottom = self._geometry()
+        if self._empty():                      # "Choose what to caption": a compact pill
+            fm = self.fontMetrics()
+            compact = self.GRIP + self.BTN + 40 + int(fm.horizontalAdvance("Choose what to caption ›") * 0.75)
+            left += max(0, (w - compact) // 2)
+            w = min(w, max(compact, 300))
         if w != self.width():
             self.setFixedWidth(w)
             self.setFixedHeight(max(1, self.heightForWidth(w)))
@@ -165,12 +229,22 @@ class CaptionBar(QLabel):
     def _grip_rect(self) -> QRect:
         return QRect(0, 0, self.GRIP + 6, self.height())
 
+    def _btn_rect(self) -> QRect:
+        return QRect(self.width() - self.BTN - 6, 0, self.BTN + 6, self.height())
+
+    def _empty(self) -> bool:
+        """Nothing to caption yet: the whole bar is a button."""
+        return not self.model.feeds
+
     def _update_input(self) -> None:
-        """Locked: only the grip takes the mouse; everything else is click-through."""
+        """Locked: only the grip and the button take the mouse; the rest is click-through."""
         h = self.windowHandle()
         if h is None:
             return
-        h.setMask(QRegion(self._grip_rect()) if self.locked else QRegion())
+        if not self.locked or self._empty():
+            h.setMask(QRegion())                    # empty mask = the whole bar
+        else:
+            h.setMask(QRegion(self._grip_rect()).united(QRegion(self._btn_rect())))
 
     def _apply_mode(self, first: bool = False) -> None:
         """(Re)create the native window: click-through when locked, interactive when unlocked."""
@@ -229,7 +303,14 @@ class CaptionBar(QLabel):
         return self._grip_rect().contains(pos.toPoint() if hasattr(pos, "toPoint") else pos)
 
     def mousePressEvent(self, e) -> None:
-        if e.button() == Qt.LeftButton and (not self.locked or self._in_grip(e.position())):
+        pos = e.position().toPoint()
+        if e.button() == Qt.LeftButton and self._in_grip(pos):
+            self._drag = e.globalPosition().toPoint()
+        elif e.button() in (Qt.LeftButton, Qt.RightButton) and (self._btn_rect().contains(pos) or self._empty()
+                                                              or e.button() == Qt.RightButton):
+            r = self._btn_rect()
+            self.menu_requested.emit(self.mapToGlobal(QPoint(r.right(), 0)))
+        elif e.button() == Qt.LeftButton and not self.locked:
             self._drag = e.globalPosition().toPoint()
 
     def mouseMoveEvent(self, e) -> None:
@@ -239,7 +320,9 @@ class CaptionBar(QLabel):
             self._drag = p
             self._move_by(d.x(), d.y())
         else:
-            self.setCursor(Qt.SizeVerCursor if self._in_grip(e.position()) else Qt.ArrowCursor)
+            pos = e.position().toPoint()
+            self.setCursor(Qt.SizeVerCursor if self._in_grip(pos) else
+                           Qt.PointingHandCursor if self._btn_rect().contains(pos) or self._empty() else Qt.ArrowCursor)
 
     def mouseReleaseEvent(self, e) -> None:
         if self._drag is not None:
@@ -275,13 +358,20 @@ class CaptionBar(QLabel):
                 pen = QPen(QColor("#60a5fa"), 2, Qt.DashLine)
                 p.setPen(pen); p.setBrush(Qt.NoBrush)
                 p.drawRoundedRect(r, 12, 12)
-            # grip: two columns of dots on the left edge
+            # grip: two columns of dots on the left edge; "•••" button on the right
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(156, 163, 175, 200))
+            p.setBrush(QColor(160, 160, 170, 150))
             cy = self.height() / 2
             for col in (10, 17):
                 for k in (-2, -1, 0, 1, 2):
-                    p.drawEllipse(QPointF(col, cy + k * 7), 1.8, 1.8)
+                    p.drawEllipse(QPointF(col, cy + k * 7), 1.6, 1.6)
+            if not self._empty():
+                bx = self.width() - self.BTN / 2 - 8
+                p.setBrush(QColor(255, 255, 255, 34))
+                p.drawEllipse(QPointF(bx, cy), 14, 14)
+                p.setBrush(QColor(230, 230, 235, 220))
+                for k in (-1, 0, 1):
+                    p.drawEllipse(QPointF(bx + k * 6, cy), 1.9, 1.9)
             p.end()
         super().paintEvent(e)
 
@@ -303,22 +393,31 @@ class CaptionBar(QLabel):
             else:
                 who = f"{html.escape(short_speaker(r.speaker))} " if r.speaker else ""
                 parts.append(f"<div style='margin:2px 0;color:#9ca3af'>● {who}speaking…</div>")
-        show_chip = not self.locked or not self.model.connected or not self.model.feeds
+        status = self.model.status_line()
         chip = ""
-        if show_chip:
-            hint = "  ·  drag to move · scroll = text size · L to lock" if not self.locked else ""
-            chip = (f"<div style='color:#9ca3af;font-size:{int(fp * 0.5)}px'>"
-                    f"{html.escape(self.model.chip())}{hint}</div>")
+        if not self.model.connected:
+            chip = (f"<div style='color:#a1a1aa;font-size:{int(fp * 0.62)}px'>Captions are off "
+                    f"<span style='color:#71717a'>· start lcf-daemon</span></div>")
+        elif self._empty():
+            chip = (f"<div style='color:#e4e4e7;font-size:{int(fp * 0.68)}px'>Choose what to caption "
+                    f"<span style='color:#71717a'>›</span></div>")
+        elif status or not self.locked:
+            hint = "drag to move · scroll for text size · L to lock" if not self.locked else ""
+            text = " · ".join(t for t in (status, hint) if t)
+            chip = f"<div style='color:#a1a1aa;font-size:{int(fp * 0.5)}px'>{html.escape(text)}</div>"
         body = chip + "".join(parts)
-        self._has_bg = bool(parts or show_chip)
+        self._has_bg = bool(parts or chip)
         self.label.setStyleSheet(f"QLabel{{background:transparent;color:white;font-size:{fp}px;"
-                                 f"padding:10px 18px 10px {self.GRIP + 10}px;border:none}}")
+                                 f"padding:10px {self.BTN + 14}px 10px {self.GRIP + 10}px;border:none}}")
         self.label.setText(body)
         # word-wrapped labels don't report their height to adjustSize(); size it explicitly
         h = max(1, self.heightForWidth(self.width()))
         if h != self.height():
             self.setFixedHeight(h)
             self.place()                   # keep the bottom edge in place; grip follows the height
+        else:
+            self.place()                   # empty <-> attached changes width and clickable parts
+        self.update()
 
 
 def tray_icon() -> QIcon:
@@ -345,19 +444,23 @@ class App:
         self.conf = load_conf()
         self.model = CaptionModel(max_lines=int(self.conf.get("max_lines", 2)))
         self.bar = CaptionBar(self.conf, self.model)
+        self.bar.menu_requested.connect(self.show_picker)
         self.tracker = WindowTracker()
         self.tracker.changed.connect(self.bar.set_dock)
         self.qapp.aboutToQuit.connect(self.tracker.stop)
-        self.client = Client(f"ws://127.0.0.1:{port}/events", self.on_event, self.on_connected)
+        from lcf.server import discover
+        port_fn = (lambda: port) if port else (lambda: discover.client_port())
+        self.client = Client(f"ws://127.0.0.1:{port_fn()}/events", self.on_event, self.on_connected, port_fn)
         self.sources: dict = {}
         self.tray = QSystemTrayIcon(tray_icon())
         self.tray.setToolTip("Live captions")
-        self.menu = QMenu()
-        self.menu.aboutToShow.connect(self.build_menu)
+        self.menu = styled_menu()
+        self.menu.aboutToShow.connect(lambda: (self.refresh_sources(), self.build_menu(self.menu)))
         self.tray.setContextMenu(self.menu)
         self.tray.activated.connect(lambda r: self.toggle() if r == QSystemTrayIcon.Trigger else None)
         self.tray.show()
-        self.build_menu()
+        self.build_menu(self.menu)
+        self.picker: QMenu | None = None
         self.client.open()
 
     # ---- events ------------------------------------------------------------------------------
@@ -393,6 +496,10 @@ class App:
             self.bar.resize_text(2)
         elif action == "smaller":
             self.bar.resize_text(-2)
+        elif action == "menu":                       # open the picker (e.g. from a shortcut)
+            self.bar.show()
+            r = self.bar._btn_rect()
+            self.show_picker(self.bar.mapToGlobal(QPoint(r.right(), 0)))
 
     def toggle(self) -> None:
         self.bar.setVisible(not self.bar.isVisible())
@@ -402,45 +509,96 @@ class App:
         if self.model.connected:
             self.client.request({"op": "list"}, lambda m: self.sources.update(m.get("result") or {}))
 
-    def build_menu(self) -> None:
-        self.refresh_sources()                # for next time; uses the cached list now
-        m = self.menu
+    def show_picker(self, pos: QPoint) -> None:
+        """The "•••" button: refresh the list of apps / mics, then pop the menu up at the button."""
+        def ready(m: dict | None = None) -> None:
+            if m is not None:
+                self.sources.update(m.get("result") or {})
+            if self.picker is not None:
+                self.picker.close()
+            self.picker = styled_menu(self.bar)
+            self.build_menu(self.picker)
+            size = self.picker.sizeHint()
+            # Wayland places popups relative to the bar (it doesn't know its own screen position):
+            # ask for "just below the button"; near the screen bottom the compositor flips it above
+            self.picker.popup(QPoint(pos.x() - size.width(), pos.y() + self.bar.height() + 6))
+        if self.model.connected:
+            self.client.request({"op": "list"}, ready)
+        else:
+            ready()
+
+    @staticmethod
+    def _short(text: str, n: int = 46) -> str:
+        return text if len(text) <= n else text[:n - 1].rstrip() + "…"
+
+    def build_menu(self, m: QMenu) -> None:
         m.clear()
         if not self.model.connected:
-            a = m.addAction("lcf-daemon is not running"); a.setEnabled(False)
-        else:
-            for f in self.model.feeds:
-                a = m.addAction(f"● {f['label'][:60]}" + (" (paused)" if f.get("state") == "paused" else ""))
-                a.setEnabled(False)
-            att = m.addMenu("Attach / switch to")
-            apps = self.sources.get("apps", [])
-            for x in apps:
-                act = att.addAction(f"{x['label'][:70]}  [{x['state']}]")
-                act.triggered.connect(lambda _=False, s=x["serial"]: self.attach({"kind": "app", "target": str(s)}))
-            if not apps:
-                a = att.addAction("(no app is playing audio)"); a.setEnabled(False)
-            att.addSeparator()
-            att.addAction("Stream URL…").triggered.connect(self.attach_url)
-            att.addAction("File…").triggered.connect(self.attach_file)
-            has_mic = any(f.get("local") for f in self.model.feeds)
-            mic = m.addAction("Caption my microphone as “You”")
-            mic.setCheckable(True); mic.setChecked(has_mic)
-            mic.triggered.connect(self.toggle_mic)
-            paused = any(f.get("state") == "paused" for f in self.model.feeds)
+            a = m.addAction("Captions are off — start lcf-daemon"); a.setEnabled(False)
+            m.addSeparator()
+            m.addAction("Quit").triggered.connect(self.qapp.quit)
+            return
+        feeds = self.model.feeds
+        remote = [f for f in feeds if not f.get("local")]
+        mic_feed = next((f for f in feeds if f.get("local")), None)
+        cur_labels = {f["label"] for f in remote}
+        cur_pids = {f.get("pid") for f in remote if f.get("pid")}
+
+        menu_header(m, "CAPTION")
+        apps = sorted(self.sources.get("apps", []), key=lambda x: (x["state"] != "running", x["label"].lower()))
+        for x in apps:
+            app = x.get("app") or x["label"].split(":")[0]
+            app = app[:1].upper() + app[1:]
+            title = x.get("title") or ""
+            text = f"{app}  ·  {self._short(title)}" if title else app
+            act = m.addAction(text)
+            act.setCheckable(True)
+            act.setChecked(x["label"] in cur_labels or (x.get("pid") in cur_pids and x.get("pid") is not None))
+            if x["state"] != "running":
+                act.setToolTip("not playing right now")
+            act.triggered.connect(lambda _=False, s=x["serial"]: self.attach({"kind": "app", "target": str(s)}))
+        if not apps:
+            a = m.addAction("No app is playing audio"); a.setEnabled(False)
+        for f in remote:                       # attached feeds that aren't apps (file, URL, Chrome tab)
+            if f["label"] not in {x["label"] for x in apps}:
+                act = m.addAction(self._short(f["label"].split(": ", 1)[-1], 52))
+                act.setCheckable(True); act.setChecked(True)
+                act.triggered.connect(lambda _=False, sid=f["stream_id"]:
+                                      self.client.request({"op": "detach", "stream_id": sid}))
+        more = styled_menu(m, "Other source")
+        more.addAction("Stream URL…").triggered.connect(self.attach_url)
+        more.addAction("Video or audio file…").triggered.connect(self.attach_file)
+        m.addMenu(more)
+
+        m.addSeparator()
+        menu_header(m, "MY MICROPHONE  ·  shown as “You”")
+        off = m.addAction("Off")
+        off.setCheckable(True); off.setChecked(mic_feed is None)
+        off.triggered.connect(lambda: self.set_mic(None))
+        mics = sorted(self.sources.get("mics", []), key=lambda x: not x.get("default"))
+        for x in mics:
+            act = m.addAction(mic_name(x["label"]) + ("  (default)" if x.get("default") else ""))
+            act.setCheckable(True)
+            act.setChecked(mic_feed is not None and (mic_feed.get("mic") == x["name"] or
+                                                     (len(mics) == 1 or x.get("default")) and not mic_feed.get("mic")))
+            act.triggered.connect(lambda _=False, n=x["name"]: self.set_mic(n))
+        m.addSeparator()
+        if feeds:
+            paused = any(f.get("state") == "paused" for f in feeds)
             m.addAction("Resume" if paused else "Pause").triggered.connect(
                 lambda: self.client.request({"op": "resume" if paused else "pause"}))
-            m.addAction("Detach all").triggered.connect(lambda: self.client.request({"op": "detach"}))
-            ex = m.addMenu("Export this session")
-            for fmt, name in (("md", "Markdown"), ("srt", "SubRip .srt"), ("vtt", "WebVTT .vtt")):
-                ex.addAction(name).triggered.connect(lambda _=False, f=fmt: self.export(f))
-        m.addSeparator()
+            m.addAction("Stop captioning").triggered.connect(lambda: self.client.request({"op": "detach"}))
+        size = styled_menu(m, "Text size")
+        size.addAction("Larger").triggered.connect(lambda: self.bar.resize_text(2))
+        size.addAction("Smaller").triggered.connect(lambda: self.bar.resize_text(-2))
+        m.addMenu(size)
+        ex = styled_menu(m, "Save transcript")
+        for fmt, name in (("md", "Markdown"), ("srt", "Subtitles (.srt)"), ("vtt", "WebVTT (.vtt)")):
+            ex.addAction(name).triggered.connect(lambda _=False, f=fmt: self.export(f))
+        m.addMenu(ex)
         m.addAction("Hide captions" if self.bar.isVisible() else "Show captions").triggered.connect(self.toggle)
-        m.addAction("Unlock to move / resize" if self.bar.locked else "Lock (click-through)").triggered.connect(
-            lambda: self.bar.set_locked(not self.bar.locked))
-        m.addAction("Bigger text").triggered.connect(lambda: self.bar.resize_text(2))
-        m.addAction("Smaller text").triggered.connect(lambda: self.bar.resize_text(-2))
         m.addSeparator()
-        m.addAction("Quit overlay").triggered.connect(self.qapp.quit)
+        m.addAction("Quit").triggered.connect(self.qapp.quit)
 
     def _report(self, m: dict) -> None:
         if not m.get("ok"):
@@ -459,13 +617,13 @@ class App:
         if path:
             self.attach({"kind": "file", "path": path})
 
-    def toggle_mic(self, on: bool) -> None:
-        if on:
-            self.attach({"kind": "mic", "replace": False})
-        else:
-            for f in self.model.feeds:
-                if f.get("local"):
-                    self.client.request({"op": "detach", "stream_id": f["stream_id"]})
+    def set_mic(self, name: str | None) -> None:
+        """Caption this microphone as "You" (None = off); replaces a mic already in use."""
+        for f in self.model.feeds:
+            if f.get("local"):
+                self.client.request({"op": "detach", "stream_id": f["stream_id"]})
+        if name:
+            self.attach({"kind": "mic", "name": name, "replace": False})
 
     def export(self, fmt: str) -> None:
         def done(m: dict) -> None:
@@ -487,7 +645,7 @@ def main(argv: list[str] | None = None) -> None:
     import argparse
     p = argparse.ArgumentParser(prog="lcf-overlay", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--port", type=int, default=None, help="default: find the running lcf-daemon")
     p.add_argument("--unlocked", action="store_true", help="start unlocked (to place the bar)")
     a = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")

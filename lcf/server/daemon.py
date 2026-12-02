@@ -139,7 +139,8 @@ class Daemon:
         self._feeds_sig = sig
         ev = Feeds(feeds=[FeedInfo(stream_id=f["stream_id"], label=f["label"], local=f["local"],
                                    state="detaching" if f["detaching"] else f["state"],
-                                   pid=f.get("pid"), app=f.get("app") or "") for f in feeds],
+                                   pid=f.get("pid"), app=f.get("app") or "", mic=f.get("mic"))
+                          for f in feeds],
                    session_id=self.sqlite.session_id if self.sqlite else None)
         ev.t_emit = round(self.engine.clock.seconds(), 4)
         self.engine._to_sinks(ev)
@@ -197,9 +198,9 @@ class Daemon:
             apps, mics, default_mic = [], [], None
             log.warning("pw-dump failed: %s", e)
         return {"apps": [{"serial": n.serial, "pid": n.pid, "label": n.label, "state": n.state,
-                          "app": n.app_name} for n in apps],
-                "mics": [{"name": n.node_name, "label": n.label, "default": n.node_name == default_mic}
-                         for n in mics],
+                          "app": n.app_name or n.binary, "title": n.media_name} for n in apps],
+                "mics": [{"name": n.node_name, "label": n.description or n.label,
+                          "default": n.node_name == default_mic} for n in mics],
                 "feeds": self.engine.feeds()}
 
     def status(self) -> dict:

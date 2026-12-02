@@ -42,11 +42,15 @@ Useful flags: `--asr-device cpu`, `--diar-device cpu`, `--no-diar`, `--config my
 
 ## Live captions on the desktop (Milestone 3)
 ```bash
-lcf-daemon                     # 1. background service: loads the models once, ws://127.0.0.1:8765
+lcf-daemon                     # 1. background service: loads the models once (port 8765, or the
+                               #    next free one if another program has it - clients find it)
 lcf-overlay                    # 2. floating caption bar (click-through, stays above fullscreen video)
 lcf-ctl install-shortcuts      # 3. once: KDE keys Meta+Ctrl+C show/hide, +P pause, +U unlock to move
 ```
-Then pick a feed from the overlay's tray icon (right-click → *Attach / switch to*), or:
+Then click **•••** on the caption bar (or the bar itself, when nothing is attached): pick an app
+from the list of everything playing audio, turn your microphone on as "You", pause, change the
+text size or save the transcript. Drag the dots on the bar's left edge to move it; it docks to
+the attached app's window and follows it into fullscreen. The same controls from a terminal:
 ```bash
 lcf-ctl list                               # apps playing audio, mics, attached feeds
 lcf-ctl attach --app firedragon            # switch captions to an app (no model reload, < 1 s)
@@ -65,7 +69,6 @@ Click the toolbar icon (or Alt+Shift+C) → *Caption this tab*. Captions also ap
 page**, including in fullscreen video. In Firefox-family browsers the audio is taken from the tab's
 own PipeWire stream; in Chrome via `tabCapture` (the tab stays audible).
 
-The overlay can be moved: tray → *Unlock*, drag it, scroll to change the text size, press L to lock.
 If KDE's "Rounded Corners" effect draws an outline around the bar, add `lcf-overlay` to that
 effect's exclusions.
 

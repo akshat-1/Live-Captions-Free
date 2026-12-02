@@ -116,3 +116,22 @@ def test_slow_client_queue_is_bounded():
     assert len(c.q) == 10
     assert [m for k, m in c.q if k == "commit"] == [f"c{i}" for i in range(5)]   # commits kept
     loop.close()
+
+
+def test_discovery_tells_lcf_daemon_from_other_programs(daemon, tmp_path, monkeypatch):
+    from lcf.server import discover
+    _, port, _ = daemon
+    assert discover.is_lcf_daemon("127.0.0.1", port)
+    assert not discover.port_free("127.0.0.1", port)
+    other = socket.socket(); other.bind(("127.0.0.1", 0)); other.listen(1)   # e.g. archlens on 8765
+    try:
+        assert not discover.is_lcf_daemon("127.0.0.1", other.getsockname()[1], timeout=0.5)
+    finally:
+        other.close()
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    assert discover.read() is None
+    discover.write(port)
+    assert discover.read() == port and discover.client_port(None, 8765) == port
+    assert discover.client_port(9999, 8765) == 9999           # an explicit --port wins
+    discover.clear()
+    assert discover.read() is None

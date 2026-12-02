@@ -124,6 +124,17 @@ class CaptionModel:
                 out.append(Row("speaking", "speaking…", hint, speaker_color(hint) if hint else None, sid))
         return out
 
+    def status_line(self) -> str:
+        """Only what needs attention: paused, falling behind. Empty when all is well."""
+        out = []
+        for f in self.feeds:
+            st = self.status.get(f["stream_id"], {})
+            if f.get("state") == "paused":
+                out.append("Paused")
+            elif st.get("lag_ms", 0) > 1500:
+                out.append(f"{st['lag_ms'] / 1000:.1f} s behind")
+        return " · ".join(dict.fromkeys(out))
+
     def chip(self) -> str:
         """Small status text: feed name, paused, lag warning, offline."""
         if not self.connected:
