@@ -24,7 +24,8 @@ def _majority(events, rttm: str) -> dict[str, str]:
         refs = M.ref_speakers_at(turns, w.t0 - t0, w.t1 - t0)
         if len(refs) == 1:
             votes[w.speaker][refs[0]] += 1
-    return {lab: c.most_common(1)[0][0] for lab, c in votes.items() if lab.startswith("SPEAKER_") and c}
+    from lcf.speakers.identify import label_index
+    return {lab: c.most_common(1)[0][0] for lab, c in votes.items() if label_index(lab) is not None and c}
 
 
 def _run(settings, wav: str, duration: float | None, out: Path, tag: str):

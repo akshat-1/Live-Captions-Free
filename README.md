@@ -33,6 +33,8 @@ transcript storage all happen locally; no audio or text ever leaves your machine
 
 - **Who said what** — every caption line carries a speaker label (up to 4 speakers at once),
   including when people talk over each other. Add your microphone and your own words appear as **You**.
+- **Names that stick** — click a speaker's label to name them; their voice is remembered (locally)
+  and recognised automatically in later videos and calls.
 - **Fast** — a "speaking…" marker within ~0.1 s (p95 0.46 s) of speech starting, live words in
   about a second, the speaker-labelled line within 1.5 s.
 - **Captions anything** — any app playing audio (browser tabs, Zoom, Discord, mpv, VLC…), stream
@@ -45,6 +47,12 @@ transcript storage all happen locally; no audio or text ever leaves your machine
   drawn *inside* the page so they stay visible in fullscreen web video.
 - **Saved transcripts** — every session is stored locally and exports to **Markdown**, **SRT** or
   **WebVTT** with speaker tags.
+- **Your words** — add names, products and jargon so they are spelled right.
+- **No echo** — using the microphone without headphones? The call's own audio coming back through
+  the mic is not captioned twice.
+- **Searchable transcript** — a side panel with the whole session: search, filter by speaker.
+- **7 languages** — English, Deutsch, Español, Français, Русский, 한국어, 中文 + English; switch
+  from the bar, the model downloads once.
 - **No hallucinated text** — silence and music produce no captions.
 - **Light on the GPU** — under 3 GB of VRAM, so video playback and calls stay smooth on a 6 GB card;
   falls back to the CPU automatically when the GPU is busy.
@@ -106,6 +114,10 @@ Click **Choose what to caption** on the bar, pick the app that is playing audio 
 |---|---|
 | Choose what to caption | click **•••** on the bar (or the bar itself when nothing is attached) |
 | Caption yourself as "You" | **•••** → *My microphone* → pick a microphone |
+| Name a speaker | click their label (e.g. *Speaker 2*) → type a name; recognised next time too |
+| Search what was said | **•••** → *Transcript…* (or **Meta+Ctrl+T**) |
+| Names, products, jargon | **•••** → *Custom words…* (one per line) |
+| Language | **•••** → *Language* → pick one (downloads once if needed) |
 | Move the bar | drag the **dots** on its left edge up or down · double-click them to reset |
 | Pause / stop | **•••** → *Pause* / *Stop captioning* |
 | Text size | **•••** → *Text size* |
@@ -128,6 +140,7 @@ lcf-ctl install-shortcuts
 | **Meta+Ctrl+C** | show / hide captions |
 | **Meta+Ctrl+P** | pause / resume |
 | **Meta+Ctrl+U** | unlock the bar to move / resize it |
+| **Meta+Ctrl+T** | transcript panel |
 
 Change them in *System Settings → Keyboard → Shortcuts* (search "Live captions").
 
@@ -142,9 +155,29 @@ lcf-ctl attach --mic --keep               # add your microphone as "You", keep t
 lcf-ctl attach --url https://…/live.m3u8  # a live stream (HLS / RTSP / RTMP / device)
 lcf-ctl attach --file talk.mp4            # a local file, played in real time
 lcf-ctl pause | resume | detach
-lcf-ctl overlay toggle | menu | bigger | smaller
+lcf-ctl overlay toggle | menu | transcript | bigger | smaller
 lcf-ctl watch                             # print finished caption lines in the terminal
+lcf-ctl lang                              # languages; `lcf-ctl lang de` switches (downloads once)
+lcf-ctl vocab add Akshat Kubernetes       # custom words (list | add | remove | clear)
+lcf-ctl voices                            # saved speaker voices; `lcf-ctl voices forget Alex`
 ```
+
+#### Speaker names
+
+Click a speaker's label on the bar (or **•••** → *Speakers*) and type a name. From then on:
+- the name replaces "Speaker N" in the bar, the transcript panel and exported files;
+- the person's voice is saved (a voice fingerprint, stored only on this computer) and, in later
+  sessions, recognised after about 2–3 seconds of them speaking on their own;
+- an unknown voice stays "Speaker N": recognition is deliberately conservative.
+
+Saved voices: **•••** → *Saved voices* → click one to forget it.
+
+#### Echo guard
+
+With your microphone attached and no headphones, the remote speakers' voices come out of your
+speakers and back into the mic. Once the guard has heard this happen (about a second of the call
+playing), it mutes the mic whenever it only carries that echo; when you talk, you are captioned as
+usual. Turn it off with `[echo] enabled = false`.
 
 Transcripts:
 
@@ -240,8 +273,8 @@ Measured on an RTX 3050 Laptop (6 GB), full details in [`docs/results.md`](docs/
 | Switching to another feed | 0.04 s | < 1 s |
 
 Known limits: up to **4 simultaneous speakers**; two very similar voices are sometimes confused
-(2 of 16 test meetings scored ~72 %); speaker labels restart when you switch feeds; **English** only
-for now.
+(2 of 16 test meetings scored ~72 %); speaker labels restart when you switch feeds (named voices
+are recognised again); the numbers above are for English — other languages use smaller models.
 
 ## Troubleshooting
 
@@ -368,11 +401,14 @@ one adapter class implementing `StreamingASREngine`).
 
 - [x] Per-app capture, streaming speech-to-text, streaming speaker labels
 - [x] Floating caption bar, feed switching, browser extension, saved transcripts
-- [ ] Click a speaker label to name them, and recognise them in future sessions
-- [ ] Custom vocabulary (names, jargon)
-- [ ] Echo guard for microphone use without headphones
-- [ ] Searchable transcript panel
-- [ ] More languages
+- [x] Click a speaker label to name them, and recognise them in future sessions
+- [x] Custom vocabulary (names, jargon) — English
+- [x] Echo guard for microphone use without headphones
+- [x] Searchable transcript panel
+- [x] More languages: Deutsch, Español, Français, Русский, 한국어, 中文 + English
+- [ ] One multilingual model with automatic language detection (NVIDIA Nemotron 3.5, 40 locales)
+- [ ] Hindi and other Indian languages
+- [ ] Custom vocabulary for languages other than English
 
 ## Acknowledgements
 
@@ -380,7 +416,8 @@ Built on [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx),
 [ONNX Runtime](https://onnxruntime.ai), NVIDIA's
 [Nemotron Speech Streaming](https://huggingface.co/nvidia/nemotron-speech-streaming-en-0.6b) and
 [Streaming Sortformer](https://huggingface.co/nvidia/diar_streaming_sortformer_4spk-v2.1) models,
-[Silero VAD](https://github.com/snakers4/silero-vad), PipeWire, and Qt / PySide6. Accuracy is
+[Silero VAD](https://github.com/snakers4/silero-vad), NeMo TitaNet (voice fingerprints), the
+sherpa-onnx streaming Zipformer models (other languages), PipeWire, and Qt / PySide6. Accuracy is
 measured on the [AMI Meeting Corpus](https://groups.inf.ed.ac.uk/ami/corpus/).
 
 ## License
