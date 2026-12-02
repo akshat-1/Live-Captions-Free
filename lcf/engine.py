@@ -54,6 +54,7 @@ class StreamState:
     diar_done: bool = False
     detaching: bool = False            # detach requested: finish this stream, then remove it
     paused: bool = False               # audio is dropped while paused (models keep running)
+    echo: object | None = None         # EchoGuard for a microphone stream
     speech_onsets: list[float] = field(default_factory=list)   # VAD gate-open times (for reports)
 
 
@@ -315,6 +316,11 @@ class Engine:
             diar=self._take_diar() if (self._diar_factory and not local) else None,
         )
         st.diar_done = st.diar is None
+        if local and self.s.echo.enabled:
+            from lcf.echo import EchoGuard
+            e = self.s.echo
+            st.echo = EchoGuard(threshold=e.threshold, max_lag_s=e.max_lag_ms / 1000,
+                                double_talk_ratio=e.double_talk_ratio)
         return st
 
     def _register(self, st: StreamState) -> str:
@@ -473,7 +479,23 @@ class Engine:
             self.errors.append(f"asr: {e!r}")
             self._stop.set()
 
+    def _is_echo(self, st: StreamState, pos_end: int) -> bool:
+        """Microphone frame ending at pos_end: is it only the call's audio coming back?"""
+        remote = next((r for r in self.streams.values() if not r.local and not r.detaching), None)
+        if remote is None:
+            return False
+        win = SR                                      # compare the last second
+        mic, actual = st.ring.read(pos_end - win, win)
+        if actual != pos_end - win or mic.shape[0] < win:
+            return False
+        t1 = st.timeline.time_of(pos_end)
+        lag = st.echo.max_lag_s
+        r = self.audio_for(remote.source.stream_id, t1 - 1.0 - lag, t1)
+        return st.echo.check(mic, r)
+
     def _asr_frame(self, sid: str, st: StreamState, x: np.ndarray, pos: int) -> None:
+        if st.echo is not None and self._is_echo(st, pos + x.shape[0]):
+            x = np.zeros_like(x)                     # echo of the call: the voice gate hears silence
         d = st.vad.process(x, pos)
         now = st.timeline.time_of(pos + x.shape[0])
         if d.started_at is not None:
@@ -591,6 +613,8 @@ class Engine:
         if fs is not None:
             detail.update(words=fs.n_words_committed, guessed=fs.n_guessed,
                           flicker=fs.n_flicker_suppressed, relabels=fs.n_relabels)
+        if st.echo is not None and st.echo.frames:
+            detail["echo_muted"] = round(st.echo.echo_frames / st.echo.frames, 3)
         if st.diar is not None and st.diar.step_ms:
             detail["diar_ms"] = round(float(np.median(st.diar.step_ms[-50:])), 1)
         state = st.state if st.state in ("starting", "attached", "detached", "paused", "stopped") else "attached"

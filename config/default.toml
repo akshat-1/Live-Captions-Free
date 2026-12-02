@@ -87,3 +87,11 @@ update_every_s = 6.0            # then re-check / learn every this much more cle
 # the caption bar (••• -> Custom words) or `lcf-ctl vocab add ...`. Changes apply to the next sentence.
 enabled = true
 file = ""
+
+[echo]
+# Microphone without headphones: the call comes out of the speakers and back into the mic. While
+# the mic only hears that echo it is muted, so remote speech isn't captioned twice (as "You").
+enabled = true
+threshold = 0.7
+max_lag_ms = 400
+double_talk_ratio = 2.0

@@ -99,6 +99,15 @@ class SpeakersCfg(BaseModel):
     num_threads: int = 2
 
 
+class EchoCfg(BaseModel):
+    """Mute the microphone while it only hears the call's own audio from the speakers."""
+    enabled: bool = True
+    threshold: float = 0.7           # envelope correlation that counts as echo (tests: 100% echo
+                                     # muted, other voices never; ~15% of talking-over-the-call)
+    max_lag_ms: int = 400            # longest speaker -> mic delay searched
+    double_talk_ratio: float = 2.0   # mic this much louder than the learned echo = you are talking
+
+
 class ServerCfg(BaseModel):
     host: str = "127.0.0.1"
     port: int = 8765
@@ -118,6 +127,7 @@ class Settings(BaseModel):
     server: ServerCfg = Field(default_factory=ServerCfg)
     speakers: SpeakersCfg = Field(default_factory=SpeakersCfg)
     vocabulary: VocabularyCfg = Field(default_factory=VocabularyCfg)
+    echo: EchoCfg = Field(default_factory=EchoCfg)
     models: dict[str, Any] = Field(default_factory=dict)
 
     def asr_model_entry(self) -> dict[str, Any]:
