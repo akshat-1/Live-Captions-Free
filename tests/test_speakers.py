@@ -133,3 +133,24 @@ def test_vocabulary_cleaning_and_hotwords(tmp_path):
     assert V.hotwords([]) is None
     d = tmp_path / "m"; d.mkdir(); (d / "tokens.txt").write_text("<unk> 0\n▁t 1\nin 2\n")
     assert V.ensure_bpe_vocab(d).read_text().splitlines() == ["<unk>\t0", "▁t\t-1", "in\t-2"]
+
+
+def test_name_follows_when_the_diarizer_reuses_a_label(tmp_path):
+    w = World()
+    ident, store = _ident(tmp_path, w)
+    w.say(ident, 0, 1, 0.0, 4.0, "a"); w.say(ident, 1, 2, 5.0, 4.0, "b")
+    ident.flush()
+    ident.name("s", "SPEAKER_01", "Alex"); ident.name("s", "SPEAKER_02", "Bea")
+    ident.stop(); store.close()
+
+    w2 = World()
+    ident2, _ = _ident(tmp_path, w2)
+    w2.say(ident2, 0, 1, 0.0, 3.5, "x")              # Alex as SPEAKER_01: recognised
+    ident2.flush()
+    assert _names(w2) == {"SPEAKER_01": "Alex"}
+    t = 4.0
+    for i in range(6):                               # then Bea talks under the same label (diarizer mix-up)
+        w2.say(ident2, 0, 2, t, 6.5, f"y{i}"); t += 7.0
+    ident2.flush()
+    assert _names(w2) == {"SPEAKER_01": "Bea"}       # name dropped, then the label re-recognised
+    ident2.stop()

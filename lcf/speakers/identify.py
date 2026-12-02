@@ -44,6 +44,7 @@ class Cluster:
     score: float = 0.0
     manual: bool = False
     best: tuple | None = None                # (closest saved voice, similarity, runner-up) for reports
+    misses: int = 0                          # recent fingerprints in a row that don't fit the name
 
 
 @dataclass
@@ -65,6 +66,7 @@ class SpeakerIdentifier:
         self.get_audio, self.emit = get_audio, emit
         self.max_speakers = max_speakers
         self.streams: dict[str, _Stream] = {}
+        self.closed: dict[str, _Stream] = {}           # recently ended streams (reports only)
         self.last: dict[str, SpeakerNames] = {}           # latest names per stream (for new clients)
         self.n_embeddings = 0
         self.history: list[dict] = []                     # recognitions, for reports (bounded)
@@ -132,7 +134,11 @@ class SpeakerIdentifier:
                         done["error"] = str(e)
                     ev.set()
                 elif kind == "drop":
-                    self.streams.pop(item[1], None)
+                    st = self.streams.pop(item[1], None)
+                    if st is not None:                    # kept briefly for reports (bench)
+                        self.closed[item[1]] = st
+                        while len(self.closed) > 4:
+                            self.closed.pop(next(iter(self.closed)))
                     self.last.pop(item[1], None)
                 elif kind == "sync":
                     item[1].set()
@@ -195,10 +201,36 @@ class SpeakerIdentifier:
             cl.pieces, cl.pending_s = [], 0.0
             e = self.emb.embed(x)
             self.n_embeddings += 1
+            if self._drifted(cl, e):
+                # the diarizer reused this label for someone else: forget the old voice and name,
+                # and judge the label again from what it sounds like now
+                log.info("[%s] %s no longer sounds like %s: name dropped", ev.stream_id, cl.label,
+                         self.store.get(cl.profile_id).name if cl.profile_id else "?")
+                cl.profile_id, cl.score, cl.centroid, cl.n_emb, cl.misses = None, 0.0, None, 0, 0
+                self.history.append({"stream": ev.stream_id, "label": cl.label, "name": None,
+                                     "score": 0.0, "clean_s": round(cl.clean_s, 2), "n_emb": 0})
+                self._publish(ev.stream_id)
             c = e if cl.centroid is None else cl.centroid * cl.n_emb + e
             cl.centroid = c / max(float(np.linalg.norm(c)), 1e-9)
             cl.n_emb += 1
             self._decide(ev.stream_id, cl, e)
+
+    DRIFT_MISSES = 2                                   # ~12 s of someone else's clean speech
+
+    def _drifted(self, cl: Cluster, e: np.ndarray) -> bool:
+        """An automatic name whose label now carries a different voice (checked on the newest
+        fingerprint only: the label's running mean would hide the change for minutes)."""
+        if cl.manual or not cl.profile_id:
+            cl.misses = 0
+            return False
+        p = self.store.get(cl.profile_id)
+        if p is None or p.centroid is None:
+            return False
+        if float(np.dot(p.centroid, e)) < self.cfg.threshold - 0.1:
+            cl.misses += 1
+        else:
+            cl.misses = 0
+        return cl.misses >= self.DRIFT_MISSES
 
     def _decide(self, sid: str, cl: Cluster, e: np.ndarray) -> None:
         # the very first fingerprint (2 s of speech) must clear a stricter bar than later ones
@@ -249,7 +281,10 @@ class SpeakerIdentifier:
         p = self.store.by_name(name)
         if p is None:
             p = self.store.create(name, cl.centroid)
-        elif cl.centroid is not None:
+        elif cl.centroid is not None and (p.centroid is None
+                                          or float(np.dot(p.centroid, cl.centroid)) >= self.cfg.threshold - 0.1):
+            # same name on another label: learn from it only if it sounds like the saved voice
+            # (a diarizer label mixing several people would otherwise blur the voice for good)
             self.store.update(p.profile_id, cl.centroid)
         for other in st.clusters.values():             # one person per stream
             if other is not cl and other.profile_id == p.profile_id:

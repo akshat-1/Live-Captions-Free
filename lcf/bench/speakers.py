@@ -28,6 +28,11 @@ def _majority(events, rttm: str) -> dict[str, str]:
     return {lab: c.most_common(1)[0][0] for lab, c in votes.items() if label_index(lab) is not None and c}
 
 
+def _streams(eng) -> dict:
+    """The replay's speaker state, whether or not the engine already closed the stream."""
+    return eng.speakers.streams or eng.speakers.closed
+
+
 def _run(settings, wav: str, duration: float | None, out: Path, tag: str):
     from lcf.engine import Engine
     from lcf.sinks.jsonl import JsonlSink
@@ -47,7 +52,8 @@ def run(settings, enroll: tuple[str, str], test: list[tuple[str, str]], stranger
     s.server.sessions_db = str(Path(tempfile.mkdtemp(prefix="lcf-voices-")) / "voices.db")   # fresh voices
 
     eng, ev = _run(s, enroll[0], enroll_duration, out, "enroll")
-    sid = next(iter(eng.speakers.streams))
+    sid = next(iter(_streams(eng)))
+    eng.speakers.streams.update(eng.speakers.closed)     # naming needs the meeting's voices
     named = {}
     for label, ref in _majority(ev, enroll[1]).items():
         r = eng.speakers._name(sid, label, ref)          # engine stopped: call the worker method directly
@@ -66,16 +72,17 @@ def run(settings, enroll: tuple[str, str], test: list[tuple[str, str]], stranger
             rows.append({"label": label, "truth": ref, "named": h["name"] if h else None,
                          "correct": bool(h and h["name"] == ref), "clean_s": h["clean_s"] if h else None,
                          "score": h["score"] if h else None,
-                         "closest": None if h else getattr(eng.speakers.streams[next(iter(eng.speakers.streams))]
-                                                           .clusters.get(label), "best", None),
+                         "closest": None if h else getattr(next(iter(_streams(eng).values())).clusters.get(label),
+                                                           "best", None),
                          "wrong_later": [x["name"] for x in eng.speakers.history
-                                         if x["label"] == label and x["name"] != ref]})
+                                         if x["label"] == label and x["name"] and x["name"] != ref],
+                         "dropped": sum(1 for x in eng.speakers.history if x["label"] == label and not x["name"])})
         report["tests"].append({"meeting": Path(wav).stem, "speakers": rows})
 
     for wav, rttm in strangers:
         eng, ev = _run(s, wav, duration, out, Path(wav).stem)
         report["strangers"].append({"meeting": Path(wav).stem,
-                                    "named": [(h["label"], h["name"], h["score"]) for h in eng.speakers.history]})
+                                    "named": [(h["label"], h["name"], h["score"]) for h in eng.speakers.history if h["name"]]})
     return report
 
 
