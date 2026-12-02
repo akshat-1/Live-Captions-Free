@@ -209,9 +209,12 @@ class CaptionBar(QLabel):
             compact = self.GRIP + self.BTN + 40 + int(fm.horizontalAdvance("Choose what to caption ›") * 0.75)
             left += max(0, (w - compact) // 2)
             w = min(w, max(compact, 300))
+        elif self._idle:                       # attached, nothing to show (paused video, silence):
+            compact = self.GRIP + self.BTN + 26    # just the grip and "•••", no blurred empty strip
+            left += max(0, (w - compact) // 2)
+            w = compact
         if w != self.width():
             self.setFixedWidth(w)
-            self.setFixedHeight(max(1, self.heightForWidth(w)))
         if self.layer is not None:
             self.layer.set_margins(left=left, bottom=bottom)
         else:
@@ -236,13 +239,15 @@ class CaptionBar(QLabel):
         """Nothing to caption yet: the whole bar is a button."""
         return not self.model.feeds
 
+    _idle = False                              # set by render(): a feed is attached, nothing to show
+
     def _update_input(self) -> None:
         """Locked: only the grip and the button take the mouse; the rest is click-through."""
         h = self.windowHandle()
         if h is None:
             return
-        if not self.locked or self._empty():
-            h.setMask(QRegion())                    # empty mask = the whole bar
+        if not self.locked or self._empty() or self._idle:
+            h.setMask(QRegion())                    # empty mask = the whole bar (a small pill here)
         else:
             h.setMask(QRegion(self._grip_rect()).united(QRegion(self._btn_rect())))
 
@@ -307,7 +312,7 @@ class CaptionBar(QLabel):
         if e.button() == Qt.LeftButton and self._in_grip(pos):
             self._drag = e.globalPosition().toPoint()
         elif e.button() in (Qt.LeftButton, Qt.RightButton) and (self._btn_rect().contains(pos) or self._empty()
-                                                              or e.button() == Qt.RightButton):
+                                                              or self._idle or e.button() == Qt.RightButton):
             r = self._btn_rect()
             self.menu_requested.emit(self.mapToGlobal(QPoint(r.right(), 0)))
         elif e.button() == Qt.LeftButton and not self.locked:
@@ -322,7 +327,8 @@ class CaptionBar(QLabel):
         else:
             pos = e.position().toPoint()
             self.setCursor(Qt.SizeVerCursor if self._in_grip(pos) else
-                           Qt.PointingHandCursor if self._btn_rect().contains(pos) or self._empty() else Qt.ArrowCursor)
+                           Qt.PointingHandCursor if self._btn_rect().contains(pos) or self._empty() or self._idle
+                           else Qt.ArrowCursor)
 
     def mouseReleaseEvent(self, e) -> None:
         if self._drag is not None:
@@ -406,17 +412,17 @@ class CaptionBar(QLabel):
             text = " · ".join(t for t in (status, hint) if t)
             chip = f"<div style='color:#a1a1aa;font-size:{int(fp * 0.5)}px'>{html.escape(text)}</div>"
         body = chip + "".join(parts)
-        self._has_bg = bool(parts or chip)
+        self._idle = bool(self.model.connected and not self._empty() and not parts and not chip)
+        self._has_bg = bool(parts or chip or self._idle)
         self.label.setStyleSheet(f"QLabel{{background:transparent;color:white;font-size:{fp}px;"
                                  f"padding:10px {self.BTN + 14}px 10px {self.GRIP + 10}px;border:none}}")
         self.label.setText(body)
-        # word-wrapped labels don't report their height to adjustSize(); size it explicitly
-        h = max(1, self.heightForWidth(self.width()))
+        self.place()                       # width for this state (full bar / pill) first...
+        # ...then the height for that width (word-wrapped labels don't report it to adjustSize())
+        h = 40 if self._idle else max(1, self.heightForWidth(self.width()))
         if h != self.height():
             self.setFixedHeight(h)
             self.place()                   # keep the bottom edge in place; grip follows the height
-        else:
-            self.place()                   # empty <-> attached changes width and clickable parts
         self.update()
 
 
@@ -596,7 +602,8 @@ class App:
         for fmt, name in (("md", "Markdown"), ("srt", "Subtitles (.srt)"), ("vtt", "WebVTT (.vtt)")):
             ex.addAction(name).triggered.connect(lambda _=False, f=fmt: self.export(f))
         m.addMenu(ex)
-        m.addAction("Hide captions" if self.bar.isVisible() else "Show captions").triggered.connect(self.toggle)
+        m.addAction("Hide captions        Meta+Ctrl+C" if self.bar.isVisible() else "Show captions").triggered.connect(
+            self.toggle)
         m.addSeparator()
         m.addAction("Quit").triggered.connect(self.qapp.quit)
 
