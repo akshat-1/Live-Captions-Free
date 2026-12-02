@@ -58,7 +58,7 @@ def main(argv: list[str] | None = None) -> None:
     de = sub.add_parser("detach"); de.add_argument("stream_id", nargs="?", default="all")
     for c in ("pause", "resume"):
         sub.add_parser(c).add_argument("stream_id", nargs="?")
-    ov = sub.add_parser("overlay"); ov.add_argument("action", choices=["toggle", "show", "hide", "lock", "unlock", "bigger", "smaller", "menu"])
+    ov = sub.add_parser("overlay"); ov.add_argument("action", choices=["toggle", "show", "hide", "lock", "unlock", "bigger", "smaller", "menu", "transcript"])
     sub.add_parser("status")
     sub.add_parser("watch")
     ex = sub.add_parser("export")
@@ -180,6 +180,7 @@ SHORTCUTS = [   # (file id, name, lcf-ctl args, default key) - keys checked free
     ("lcf-captions-toggle", "Live captions: show / hide", "overlay toggle", "Meta+Ctrl+C"),
     ("lcf-captions-pause", "Live captions: pause / resume", "pause toggle", "Meta+Ctrl+P"),
     ("lcf-captions-unlock", "Live captions: unlock bar to move", "overlay unlock", "Meta+Ctrl+U"),
+    ("lcf-captions-transcript", "Live captions: transcript panel", "overlay transcript", "Meta+Ctrl+T"),
 ]
 
 

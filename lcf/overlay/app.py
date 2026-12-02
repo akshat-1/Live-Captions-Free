@@ -34,6 +34,7 @@ from lcf.overlay.layershell import (ANCHOR_BOTTOM, ANCHOR_LEFT, KBD_NONE, KBD_ON
                                     LAYER_OVERLAY, LayerShell)
 from lcf.overlay.dock import WindowTracker
 from lcf.overlay.model import CaptionModel, short_speaker
+from lcf.overlay.transcript import TranscriptPanel
 
 log = logging.getLogger("lcf.overlay")
 CONF = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "lcf" / "overlay.json"
@@ -493,6 +494,8 @@ class App:
         self.bar = CaptionBar(self.conf, self.model)
         self.bar.menu_requested.connect(self.show_picker)
         self.bar.name_requested.connect(self.ask_name)
+        self.panel = TranscriptPanel()
+        self.panel.export_requested.connect(lambda: self.export("md"))
         self.tracker = WindowTracker()
         self.tracker.changed.connect(self.bar.set_dock)
         self.qapp.aboutToQuit.connect(self.tracker.stop)
@@ -522,6 +525,7 @@ class App:
         if m.get("type") == "ui":
             self.ui(m.get("action", "toggle"))
             return
+        self.panel.on_event(m)
         if self.model.on_event(m):
             self.bar.schedule()
         if m.get("type") == "feeds":                 # dock to the window of the attached app
@@ -544,6 +548,8 @@ class App:
             self.bar.resize_text(2)
         elif action == "smaller":
             self.bar.resize_text(-2)
+        elif action == "transcript":
+            self.toggle_transcript()
         elif action == "menu":                       # open the picker (e.g. from a shortcut)
             self.bar.show()
             r = self.bar._btn_rect()
@@ -639,6 +645,8 @@ class App:
                 text = f"{shown}" if shown != label else f"{nice}  ·  name…"
                 act = m.addAction(text)
                 act.triggered.connect(lambda _=False, a=sid, b=label, c=shown: self.ask_name(a, b, c))
+        m.addAction("Hide transcript" if self.panel.isVisible() else "Transcript…").triggered.connect(
+            self.toggle_transcript)
         m.addAction("Custom words…").triggered.connect(self.edit_vocabulary)
         voices = styled_menu(m, "Saved voices")
         voices.aboutToShow.connect(lambda v=voices: self._fill_voices(v))
@@ -680,6 +688,16 @@ class App:
                                       "they have spoken clearly for a few seconds.", QSystemTrayIcon.Information, 5000)
         self.client.request({"op": "name_speaker", "stream_id": stream_id, "speaker": label,
                              "name": name.strip()}, done)
+
+    def toggle_transcript(self) -> None:
+        """Side panel with the whole session: search, filter by speaker, save."""
+        if self.panel.isVisible():
+            self.panel.hide_panel()
+            return
+        self.panel.show_panel()
+        if self.model.connected:
+            self.client.request({"op": "transcript"},
+                                lambda m: self.panel.load(m.get("result") or []) if m.get("ok") else None)
 
     def edit_vocabulary(self) -> None:
         """Names, products and jargon the captions should spell right (one per line)."""

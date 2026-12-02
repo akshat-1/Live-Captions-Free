@@ -263,6 +263,20 @@ class Daemon:
                 spk.store.rename(str(req["profile_id"]), str(req["name"]))
             return [{"profile_id": p.profile_id, "name": p.name, "voice_known": p.centroid is not None,
                      "updates": p.n_updates} for p in sorted(spk.store.all(), key=lambda p: p.name.lower())]
+        if op == "transcript":         # this session's lines so far (for the transcript panel)
+            if self.sqlite is None:
+                return []
+            self.sqlite.sync()
+            from lcf.sinks.sqlite import connect
+            db = connect(self.s.server.sessions_db)
+            sid = self.sqlite.session_id
+            names = {(st, lab): n for st, lab, n in db.execute(
+                "SELECT stream_id, label, name FROM speaker_names WHERE session_id = ?", (sid,))}
+            rows = db.execute("SELECT seg_id, stream_id, speaker, t0, t1, text FROM segments WHERE session_id = ? "
+                              "ORDER BY t0 DESC LIMIT ?", (sid, int(req.get("limit", 2000)))).fetchall()
+            db.close()
+            return [{"seg_id": a, "stream_id": b, "speaker": c, "name": names.get((b, c)), "t0": d, "t1": e,
+                     "text": f} for a, b, c, d, e, f in reversed(rows)]
         if op == "export":            # {"format": "md|srt|vtt", "session": "current|last|<id>"}
             from lcf.export import export
             sess = req.get("session", "current")
