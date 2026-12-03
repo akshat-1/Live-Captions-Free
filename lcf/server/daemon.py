@@ -146,35 +146,29 @@ class Daemon:
         self.engine._to_sinks(ev)
 
     def build_source(self, req: dict):
-        from lcf.sources import pw_discovery
+        from lcf.sources import capture
         from lcf.sources.ffmpeg_stream import FFmpegStreamSource
-        from lcf.sources.pipewire_app import MicSource, PipeWireAppSource
         from lcf.sources.replay import FileReplaySource
         kind = req.get("kind")
         if kind == "app":
-            node = pw_discovery.find_app(str(req["target"]))
+            node = capture.find_app(str(req["target"]))
             if node is None:
                 raise LookupError(f"no application matching {req['target']!r} is playing audio")
-            src = PipeWireAppSource(str(node.serial), stream_id="app")
-            src.label, src.node = node.label, node
-            return src
-        if kind == "tab":          # Firefox family: the tab's own PipeWire stream
+            return capture.app_source(node, stream_id="app")
+        if kind == "tab":          # Firefox family: the tab's own stream (Linux) / its browser
             title, browser = str(req.get("title", "")), str(req.get("browser", ""))
-            node, cands = pw_discovery.find_tab(title, browser)
+            node, cands = capture.find_tab(title, browser)
             if node is None:
                 names = "; ".join(f"{n.serial}: {n.label} ({n.state})" for n in cands[:6]) or "none"
                 raise LookupError(f"could not tell which audio stream is this tab; pick one: {names}")
-            src = PipeWireAppSource(str(node.serial), stream_id="tab", tab_title=title, browser=browser)
-            src.node = node
-            return src
+            return capture.app_source(node, stream_id="tab", tab_title=title, browser=browser)
         if kind == "url":
             return FFmpegStreamSource(str(req["url"]))
         if kind == "file":
             return FileReplaySource(str(req["path"]), speed=float(req.get("speed", 1.0)),
                                     start_s=req.get("start"), duration_s=req.get("duration"))
         if kind == "mic":
-            name = req.get("name")
-            return MicSource(None if name in (None, "", "default") else str(name))
+            return capture.mic_source(req.get("name"))
         raise ValueError(f"unknown feed kind {kind!r} (app, tab, url, file, mic)")
 
     def attach(self, req: dict) -> dict:
@@ -190,13 +184,17 @@ class Daemon:
         return {"stream_id": sid, "label": src.label, "replaced": replaced}
 
     def list_sources(self) -> dict:
-        from lcf.sources import pw_discovery
+        from lcf.sources import capture
         try:
-            apps = pw_discovery.list_apps()
-            mics, default_mic = pw_discovery.list_mics()
+            apps = capture.list_apps()
         except Exception as e:
-            apps, mics, default_mic = [], [], None
-            log.warning("pw-dump failed: %s", e)
+            apps = []
+            log.warning("listing apps (%s) failed: %s", capture.backend(), e)
+        try:
+            mics, default_mic = capture.list_mics()
+        except Exception as e:
+            mics, default_mic = [], None
+            log.warning("listing microphones failed: %s", e)
         return {"apps": [{"serial": n.serial, "pid": n.pid, "label": n.label, "state": n.state,
                           "app": n.app_name or n.binary, "title": n.media_name} for n in apps],
                 "mics": [{"name": n.node_name, "label": n.description or n.label,

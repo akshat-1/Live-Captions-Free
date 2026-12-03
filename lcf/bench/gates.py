@@ -92,7 +92,7 @@ def run_ingest(sources: list, seconds: float, settings, keep_audio_s: float = 0.
 
 
 def decode(path: str) -> np.ndarray:
-    out = subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-i", path, "-ac", "1", "-ar",
+    out = subprocess.run([__import__("lcf.platform", fromlist=["x"]).ffmpeg(), "-nostdin", "-loglevel", "error", "-i", path, "-ac", "1", "-ar",
                           "16000", "-f", "f32le", "-"], capture_output=True, check=True).stdout
     return np.frombuffer(out, dtype="<f4").copy()
 

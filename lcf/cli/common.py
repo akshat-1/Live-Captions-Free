@@ -14,23 +14,23 @@ def add_source_args(p: argparse.ArgumentParser) -> None:
     g.add_argument("--app", help="capture one application's audio (name, PID or PipeWire serial)")
     g.add_argument("--url", help="live stream URL or ffmpeg input (HLS/RTSP/RTMP/device)")
     p.add_argument("--mic", nargs="?", const="default", default=None,
-                   help="also capture the microphone as 'You' (optionally a PipeWire source name)")
+                   help="also capture the microphone as 'You' (optionally a device name)")
 
 
 def build_sources(a) -> list:
     from lcf.sources.ffmpeg_stream import FFmpegStreamSource
-    from lcf.sources.pipewire_app import MicSource, PipeWireAppSource
+    from lcf.sources import capture
     from lcf.sources.replay import FileReplaySource
 
     srcs = []
     if a.file:
         srcs.append(FileReplaySource(a.file, speed=a.speed, start_s=a.start, duration_s=a.duration))
     elif a.app:
-        srcs.append(PipeWireAppSource(a.app))
+        srcs.append(capture.app_source_by_name(a.app))
     elif a.url:
         srcs.append(FFmpegStreamSource(a.url))
     if a.mic:
-        srcs.append(MicSource(None if a.mic == "default" else a.mic))
+        srcs.append(capture.mic_source(a.mic))
     if not srcs:
         raise SystemExit("choose a feed: --file, --app or --url (see --help)")
     return srcs

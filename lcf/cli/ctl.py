@@ -206,6 +206,12 @@ def install_shortcuts(remove: bool = False) -> None:
     import shutil
     import subprocess
     from pathlib import Path
+    if sys.platform != "linux":
+        print("System-wide shortcuts on Windows are registered by the overlay itself while it runs:\n"
+              "  Ctrl+Alt+C show/hide captions   Ctrl+Alt+P pause/resume   Ctrl+Alt+U lock/unlock\n"
+              "  Ctrl+Alt+T transcript\n"
+              "On macOS use the menu-bar icon (or bind `lcf-ctl overlay toggle` etc. in Shortcuts.app).")
+        return
     apps = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "applications"
     exe = shutil.which("lcf-ctl") or str(Path(sys.executable).with_name("lcf-ctl"))
     for fid, name, args, key in SHORTCUTS:

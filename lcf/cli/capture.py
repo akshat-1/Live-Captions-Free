@@ -26,10 +26,10 @@ def main(argv: list[str] | None = None) -> None:
     setup_logging(a.verbose, quiet_console=True)
 
     if a.list:
-        from lcf.sources import pw_discovery
-        apps = pw_discovery.list_apps()
-        mics, default = pw_discovery.list_mics()
-        print("Apps playing audio (use --app <name|pid|serial>):")
+        from lcf.sources import capture
+        apps = capture.list_apps()
+        mics, default = capture.list_mics()
+        print(f"Apps with audio via {capture.backend()} (use --app <name|pid|serial>):")
         for n in apps:
             print(f"  serial {n.serial:<5} pid {n.pid or '-':<7} {n.state:<9} {n.label}")
         if not apps:

@@ -81,11 +81,16 @@ def main(argv: list[str] | None = None) -> None:
           f"{d.sqlite.session_id if d.sqlite else 'not saved'}; Ctrl+C to stop)", flush=True)
 
     loop = asyncio.new_event_loop()
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        loop.add_signal_handler(sig, d.stop)
+    try:
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            loop.add_signal_handler(sig, d.stop)
+    except NotImplementedError:              # Windows: no loop signal handlers; Ctrl+C raises instead
+        pass
     discover.write(s.server.port)
     try:
         loop.run_until_complete(d.serve())
+    except KeyboardInterrupt:
+        d.stop()
     finally:
         discover.clear()
 

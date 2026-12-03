@@ -1,7 +1,7 @@
 """Where is lcf-daemon listening? (stdlib only: also used by the overlay on the system Python)
 
 The daemon prefers port 8765 but takes the next free one (up to 8784) when another program holds
-it, and records its choice in $XDG_RUNTIME_DIR/lcf/daemon.json. Clients read that file; browser
+it, and records its choice in daemon.json in the runtime folder (lcf.platform.runtime_dir). Clients read that file; browser
 extensions, which can't read files, probe the same range and accept only a server whose first
 message is lcf-daemon's hello.
 """
@@ -18,18 +18,13 @@ PORT_RANGE = range(8765, 8785)
 
 
 def runtime_file() -> Path:
-    base = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
-    return Path(base) / "lcf" / "daemon.json"
+    from lcf import platform
+    return platform.runtime_dir() / "daemon.json"
 
 
 def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
+    from lcf import platform
+    return platform.pid_alive(pid)
 
 
 def read() -> int | None:

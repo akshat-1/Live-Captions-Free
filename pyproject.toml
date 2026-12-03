@@ -8,15 +8,28 @@ dependencies = [
     # GPU build of sherpa-onnx (Nemotron streaming ASR). Install with:
     #   uv pip install "sherpa-onnx==2.0.3+cuda13.cudnn9.onnxruntime1.28.2" -f https://k2-fsa.github.io/sherpa/onnx/cuda.html
     "sherpa-onnx>=2.0.3",
-    "onnxruntime-gpu>=1.32",   # Sortformer diarizer (GPU) + Silero VAD (CPU)
+    # Sortformer diarizer + Silero VAD. The GPU build also runs on CPU; macOS has no CUDA.
+    "onnxruntime-gpu>=1.32; sys_platform != 'darwin'",
+    "onnxruntime>=1.20; sys_platform == 'darwin'",
     "pydantic>=2.7",
     "rich>=13",
     "soundfile>=0.12",
     "websockets>=13",          # lcf-daemon <-> overlay / browser extension
+    "psutil>=5.9",             # process checks and memory on every OS
+    "imageio-ffmpeg>=0.5",     # bundled ffmpeg when none is installed (files, streams)
+    # capture: PipeWire tools on Linux; helpers below on Windows / macOS
+    "sounddevice>=0.4.6; sys_platform != 'linux'",          # microphone (PortAudio)
+    "comtypes>=1.4; sys_platform == 'win32'",               # WASAPI process loopback
+    "pycaw>=20240210; sys_platform == 'win32'",             # which apps have audio sessions
+    "pyobjc-framework-ScreenCaptureKit>=10; sys_platform == 'darwin'",
+    "pyobjc-framework-CoreMedia>=10; sys_platform == 'darwin'",
+    "pyobjc-framework-libdispatch>=10; sys_platform == 'darwin'",
+    "pyobjc-framework-Cocoa>=10; sys_platform == 'darwin'",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "onnx>=1.16", "onnxconverter-common>=1.14"]
+overlay = ["PySide6>=6.6"]    # caption bar + transcript (Linux can use the distro's PySide6 instead)
 
 [project.scripts]
 lcf-capture = "lcf.cli.capture:main"

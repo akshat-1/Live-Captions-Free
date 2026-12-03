@@ -28,6 +28,16 @@ def preload(dirs: list[str]) -> list[str]:
     global _loaded
     if _loaded:
         return []
+    if os.name == "nt":                         # Windows: let ORT find the DLLs in these folders
+        for d in dirs:
+            p = Path(os.path.expanduser(d))
+            if p.is_dir():
+                os.add_dll_directory(str(p))
+        _loaded = True
+        return []
+    if not Path("/proc").exists() and not any(Path(os.path.expanduser(d)).is_dir() for d in dirs):
+        _loaded = True                          # macOS: no CUDA
+        return []
     found: dict[str, Path] = {}
     for d in dirs:
         p = Path(os.path.expanduser(d))

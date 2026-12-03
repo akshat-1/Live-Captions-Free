@@ -98,14 +98,8 @@ class ResourceMonitor(threading.Thread):
 
 
 def rss_mb(pid: int | None = None) -> float:
-    try:
-        with open(f"/proc/{pid or 'self'}/status") as f:
-            for line in f:
-                if line.startswith("VmRSS:"):
-                    return int(line.split()[1]) / 1024
-    except OSError:
-        pass
-    return 0.0
+    from lcf import platform
+    return platform.rss_mb(pid)
 
 
 # Measured GPU memory per model (docs/results.md, 2026-12-01), with a little headroom.

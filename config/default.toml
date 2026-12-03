@@ -3,7 +3,7 @@
 
 [runtime]
 language = "en"                 # picks the ASR entry in models.toml
-models_dir = "~/.cache/lcf/models"
+models_dir = ""          # "" = per-OS cache folder: ~/.cache/lcf/models, %LOCALAPPDATA%\\lcf\\cache\\models, ~/Library/Caches/lcf/models
 # Extra folders searched for CUDA 13 + cuDNN 9 libraries (loaded before ONNX Runtime starts).
 # Empty list = rely on the system / venv. The default reuses an existing PyTorch venv's copies.
 cuda_lib_dirs = [
@@ -69,7 +69,7 @@ port = 8765
 client_queue = 500              # events buffered per slow client (tentative/status dropped first)
 # Browser pages may not connect; only our extensions (and local programs, which send no Origin).
 allowed_origins = ["moz-extension://*", "chrome-extension://*"]
-sessions_db = "~/.local/share/lcf/sessions.db"
+sessions_db = ""         # "" = per-OS data folder: ~/.local/share/lcf, %APPDATA%\\lcf, ~/Library/Application Support/lcf
 
 [speakers]
 # Click a speaker label to name them; their voice is remembered (locally) and recognised in later

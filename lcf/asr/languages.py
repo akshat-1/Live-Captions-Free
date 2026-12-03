@@ -15,7 +15,8 @@ from pathlib import Path
 
 
 def _state_file() -> Path:
-    return Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "lcf" / "state.json"
+    from lcf import platform
+    return platform.config_dir() / "state.json"
 
 
 def remembered() -> str | None:

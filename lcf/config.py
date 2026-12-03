@@ -6,7 +6,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG = REPO_ROOT / "config" / "default.toml"
@@ -15,9 +15,15 @@ MODELS_CONFIG = REPO_ROOT / "config" / "models.toml"
 
 class RuntimeCfg(BaseModel):
     language: str = "en"
-    models_dir: str = "~/.cache/lcf/models"
+    models_dir: str = ""                  # "" = the system's cache folder (lcf.platform.models_dir)
     cuda_lib_dirs: list[str] = Field(default_factory=list)
     vram_limit_mb: int = 4200
+
+    @field_validator("models_dir")
+    @classmethod
+    def _models_default(cls, v: str) -> str:
+        from lcf import platform
+        return v or str(platform.models_dir())
 
     @property
     def models_path(self) -> Path:
@@ -53,7 +59,7 @@ class AsrCfg(BaseModel):
 
 class VocabularyCfg(BaseModel):
     enabled: bool = True
-    file: str = ""                       # "" = ~/.config/lcf/vocabulary.txt
+    file: str = ""                       # "" = vocabulary.txt in the config folder (lcf.platform)
 
 
 class DiarCfg(BaseModel):
@@ -113,7 +119,13 @@ class ServerCfg(BaseModel):
     port: int = 8765
     client_queue: int = 500               # events buffered per slow client before dropping
     allowed_origins: list[str] = ["moz-extension://*", "chrome-extension://*"]
-    sessions_db: str = "~/.local/share/lcf/sessions.db"
+    sessions_db: str = ""                 # "" = the system's data folder (lcf.platform.data_dir)
+
+    @field_validator("sessions_db")
+    @classmethod
+    def _db_default(cls, v: str) -> str:
+        from lcf import platform
+        return v or str(platform.data_dir() / "sessions.db")
 
 
 class Settings(BaseModel):

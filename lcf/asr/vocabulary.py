@@ -16,8 +16,8 @@ MAX_LEN = 60
 
 
 def default_path() -> Path:
-    base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
-    return base / "lcf" / "vocabulary.txt"
+    from lcf import platform
+    return platform.config_dir() / "vocabulary.txt"
 
 
 def clean(terms) -> list[str]:
@@ -76,7 +76,8 @@ def ensure_bpe_vocab(model_dir: str | Path) -> Path:
     try:
         out.write_text("\n".join(lines) + "\n", encoding="utf-8")
     except OSError:                                  # read-only model folder: keep it next to the cache
-        out = Path.home() / ".cache" / "lcf" / f"{d.name}-bpe.vocab"
+        from lcf import platform
+        out = platform.cache_dir() / f"{d.name}-bpe.vocab"
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return out

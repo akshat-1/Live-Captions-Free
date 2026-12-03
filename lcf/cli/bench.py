@@ -98,16 +98,16 @@ def main(argv: list[str] | None = None) -> None:
     out.mkdir(parents=True, exist_ok=True)
 
     if a.cmd == "ingest":
-        from lcf.sources.pipewire_app import MicSource, PipeWireAppSource
+        from lcf.sources import capture
         from lcf.sources.replay import FileReplaySource
         s = load_settings(a.config)
         srcs = []
         if a.file:
             srcs.append(FileReplaySource(a.file, speed=1.0))
         if a.app:
-            srcs.append(PipeWireAppSource(a.app))
+            srcs.append(capture.app_source_by_name(a.app))
         if a.mic:
-            srcs.append(MicSource())
+            srcs.append(capture.mic_source())
         res: dict = {"streams": {}}
         if srcs:
             res = gates.run_ingest(srcs, a.minutes * 60, s)

@@ -33,11 +33,13 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QInputDialog, QLabel, 
 from lcf.overlay.layershell import (ANCHOR_BOTTOM, ANCHOR_LEFT, KBD_NONE, KBD_ON_DEMAND,
                                     LAYER_OVERLAY, LayerShell)
 from lcf.overlay.dock import WindowTracker
+from lcf.overlay.passthrough import Passthrough
+from lcf import platform
 from lcf.overlay.model import CaptionModel, short_speaker
 from lcf.overlay.transcript import TranscriptPanel
 
 log = logging.getLogger("lcf.overlay")
-CONF = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "lcf" / "overlay.json"
+CONF = platform.config_dir() / "overlay.json"
 
 
 def load_conf() -> dict:
@@ -170,6 +172,8 @@ class CaptionBar(QLabel):
         self.setMouseTracking(True)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)       # macOS: stay visible when inactive
+        self.passthrough = Passthrough(self)
         self.label = self
         self.setTextFormat(Qt.RichText)
         self.setWordWrap(True)
@@ -249,13 +253,15 @@ class CaptionBar(QLabel):
         h = self.windowHandle()
         if h is None:
             return
-        if not self.locked or self._empty() or self._idle:
-            h.setMask(QRegion())                    # empty mask = the whole bar (a small pill here)
-        else:
+        reg = None                                  # None = the whole bar (a small pill here)
+        if self.locked and not self._empty() and not self._idle:
             reg = QRegion(self._grip_rect()).united(QRegion(self._btn_rect()))
             for r, _ in self._pills:                   # speaker pills: click to name
                 reg = reg.united(QRegion(r))
-            h.setMask(reg)
+        if self.passthrough.available:               # Windows / macOS: toggle by mouse position
+            self.passthrough.region = reg
+            return
+        h.setMask(QRegion() if reg is None else reg)
 
     def _apply_mode(self, first: bool = False) -> None:
         """(Re)create the native window: click-through when locked, interactive when unlocked."""
@@ -286,6 +292,7 @@ class CaptionBar(QLabel):
         self.render()
         if first or visible:
             self.show()
+        self.passthrough.window_created()
         self._update_input()
 
     def set_locked(self, locked: bool) -> None:
@@ -512,6 +519,8 @@ class App:
         self.tray.show()
         self.build_menu(self.menu)
         self.picker: QMenu | None = None
+        from lcf.overlay import hotkeys
+        self._hotkeys = hotkeys.install(self.qapp, self.ui)     # Windows only
         self.client.open()
 
     # ---- events ------------------------------------------------------------------------------
@@ -547,6 +556,9 @@ class App:
             self.bar.set_locked(True)
         elif action == "unlock":
             self.bar.show(); self.bar.set_locked(False)
+        elif action == "pause":                      # toggle every feed
+            paused = any(f.get("state") == "paused" for f in self.model.feeds)
+            self.client.request({"op": "resume" if paused else "pause"})
         elif action == "bigger":
             self.bar.resize_text(2)
         elif action == "smaller":

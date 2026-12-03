@@ -13,7 +13,8 @@ from lcf.sources.base import SubprocessPCMSource
 
 def ffmpeg_decode_cmd(src: str, extra_input_args: list[str] | None = None,
                       start_s: float | None = None, duration_s: float | None = None) -> list[str]:
-    cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error"]
+    from lcf import platform
+    cmd = [platform.ffmpeg(), "-nostdin", "-hide_banner", "-loglevel", "error"]
     if start_s:
         cmd += ["-ss", f"{start_s:.3f}"]
     cmd += list(extra_input_args or [])
