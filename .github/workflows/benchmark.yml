@@ -44,7 +44,10 @@ jobs:
       - name: Download ${{ matrix.set }}
         run: |
           if [ ! -d LibriSpeech/${{ matrix.set }} ]; then
-            curl -fsSL --retry 3 https://us.openslr.org/resources/12/${{ matrix.set }}.tar.gz | tar xz
+            for m in https://www.openslr.org https://openslr.elda.org https://openslr.trmal.net https://us.openslr.org; do
+              curl -fsSL --retry 3 --connect-timeout 20 -o ls.tgz "$m/resources/12/${{ matrix.set }}.tar.gz" && break
+            done
+            tar xzf ls.tgz && rm ls.tgz
           fi
       - name: Decode
         run: python -m lcf.bench.wer run --root LibriSpeech/${{ matrix.set }} --shard ${{ matrix.shard }}/8 --threads 4 --limit ${{ inputs.limit }} --out ${{ matrix.set }}-${{ matrix.shard }}.json
