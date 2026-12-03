@@ -18,6 +18,9 @@ class RuntimeCfg(BaseModel):
     models_dir: str = ""                  # "" = the system's cache folder (lcf.platform.models_dir)
     cuda_lib_dirs: list[str] = Field(default_factory=list)
     vram_limit_mb: int = 4200
+    keep_language_models: bool = True     # keep models of languages used before (instant switch back)
+    max_language_models: int = 2          # ...at most this many loaded at once (the one in use included)
+    preload_languages: list[str] = Field(default_factory=list)  # loaded at start, always kept
 
     @field_validator("models_dir")
     @classmethod

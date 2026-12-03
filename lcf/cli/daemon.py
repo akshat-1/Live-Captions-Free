@@ -26,6 +26,8 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--file", help="replay this file (real time) at start")
     p.add_argument("--mic", nargs="?", const="default", default=None, help="also caption the microphone as 'You'")
     p.add_argument("--lang", help="caption language (default: the last one chosen, else English)")
+    p.add_argument("--unload-languages", action="store_true",
+                   help="free a language's model when switching away (less memory, slower switch back)")
     p.add_argument("--log", help="also write every event to this JSONL file")
     p.add_argument("-v", "--verbose", action="store_true")
     a = p.parse_args(argv)
@@ -40,6 +42,8 @@ def main(argv: list[str] | None = None) -> None:
         over.setdefault("diar", {})["enabled"] = False
     if a.port:
         over["server"] = {"port": a.port}
+    if a.unload_languages:
+        over.setdefault("runtime", {})["keep_language_models"] = False
     from lcf.asr import languages as L
     lang = a.lang or L.remembered()
     if lang:

@@ -118,6 +118,7 @@ class Daemon:
         self.hub = Hub(settings.server.client_queue)
         sinks = [self.hub] + list(extra_sinks or [])
         self.engine = engine or Engine(settings, [], sinks, persistent=True)
+        self.engine.on_language = self._language_loaded
         if engine is not None:
             self.engine.sinks[:0] = [self.hub]
         self.sqlite = None
@@ -245,9 +246,11 @@ class Daemon:
             if code not in self.engine.s.models.get("asr", {}):
                 raise ValueError(f"unknown language {code!r}")
             if L.installed(self.engine.s, code):
-                self.engine.set_language(code)
+                status = self.engine.set_language(code)       # "ready" or "loading" (background)
                 L.remember(code)
-                return {"language": code, "status": "ready"}
+                if status == "loading":
+                    self.notice(f"Loading {self._lang_name(code)}… captions switch in a few seconds.")
+                return {"language": code, "status": status}
             threading.Thread(target=self._install_language, args=(code,), daemon=True).start()
             e = self.engine.s.models["asr"][code]
             return {"language": code, "status": "installing", "size_mb": e.get("size_mb")}
@@ -306,13 +309,22 @@ class Daemon:
         """A short message for the user (the overlay shows it as a notification)."""
         self.hub.send("notice", json.dumps({"type": "notice", "text": text}))
 
+    def _lang_name(self, code: str) -> str:
+        return self.engine.s.models["asr"].get(code, {}).get("name", code)
+
+    def _language_loaded(self, code: str, status: str, error: str | None) -> None:
+        if status == "ready":
+            self.notice(f"Captions are now in {self._lang_name(code)}.")
+        elif status == "failed":
+            self.notice(f"Could not load {self._lang_name(code)}: {error}")
+
     def _install_language(self, code: str) -> None:
         from lcf.asr import languages as L
         name = self.engine.s.models["asr"][code].get("name", code)
         try:
             self.notice(f"Downloading {name} (once)…")
             L.install(self.engine.s, code)
-            self.engine.set_language(code)
+            self.engine.set_language(code, wait=True)
             L.remember(code)
             self.notice(f"Captions are now in {name}.")
         except Exception as e:

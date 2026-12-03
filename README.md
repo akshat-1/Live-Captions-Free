@@ -155,7 +155,7 @@ After this, `./start.sh` uses `.venv-lcf` and runs on the GPU automatically.
 | Name a speaker | click their label (e.g. *Speaker 2*) → type a name; recognised next time too |
 | Search what was said | **•••** → *Transcript…* (or the transcript shortcut below) |
 | Names, products, jargon | **•••** → *Custom words…* (one per line) |
-| Language | **•••** → *Language* → pick one (downloads once if needed) |
+| Language | **•••** → *Language* → pick one (downloads once if needed; loads in a few seconds while the current language keeps captioning) |
 | Move the bar | drag the **dots** on its left edge up or down · double-click them to reset |
 | Pause / stop | **•••** → *Pause* / *Stop captioning* |
 | Text size | **•••** → *Text size* |
@@ -284,9 +284,34 @@ local_speaker_name = "You"
 port = 8765             # if taken, the next free port is used automatically
 ```
 
+### Caption languages: keep models loaded or not
+
+Switching language loads the new speech model in the background (about 1–4 s); captions continue in
+the current language until it is ready, then switch from the next sentence. Whether models of
+languages you used before stay in memory is your choice:
+
+```toml
+[runtime]
+keep_language_models = true   # true (default): switching back to a language used before is instant
+                              # false: only the language in use is loaded — least memory, but every
+                              #        switch loads the model again
+max_language_models = 2       # with true: at most this many models loaded at once (the oldest is freed)
+preload_languages = []        # e.g. ["de", "es"]: loaded at start, kept, so even the first switch is instant
+```
+
+| Setting | Memory | Switching |
+|---|---|---|
+| `keep_language_models = false` | one model | every switch loads (~1–4 s) |
+| `keep_language_models = true` (default) | up to `max_language_models` models | back to a recent language: instant |
+| `preload_languages = [...]` | those models too, from the start | to those languages: always instant |
+
+A model takes about 0.1–0.3 GB (other languages) or 1.2 GB (English, GPU memory on the GPU path).
+For a single run, `lcf-daemon --unload-languages` is the same as `keep_language_models = false`
+(with the start scripts: `./start.sh -- --unload-languages`, `start.bat -DaemonArgs "--unload-languages"`).
+
 | Section | What it controls |
 |---|---|
-| `[runtime]` | language, model folder, CUDA library folders, VRAM limit |
+| `[runtime]` | language, keeping / preloading language models, model folder, CUDA library folders, VRAM limit |
 | `[audio]` | buffering and clock-drift correction |
 | `[vad]` | voice detection thresholds, pre-roll, hangover |
 | `[asr]` | speech model device, chunk size, threads |

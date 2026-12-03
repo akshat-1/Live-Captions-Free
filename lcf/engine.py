@@ -15,6 +15,7 @@ import queue
 import subprocess
 import threading
 import time
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -195,6 +196,13 @@ class Engine:
             settings = self.s = fit_to_gpu(settings, self.notices)
             asr = self._build_asr(settings)
         self.asr = asr
+        # caption languages: loaded models stay in memory (switching back is instant); new ones load
+        # in the background while the current language keeps captioning
+        self._lang_lock = threading.Lock()
+        self._asr_cache: OrderedDict[str, tuple] = OrderedDict({settings.runtime.language: (asr, settings)})
+        self._lang_target = settings.runtime.language
+        self._lang_loading: set[str] = set()
+        self.on_language: Callable[[str, str, str | None], None] | None = None  # (code, status, error)
         if vad_factory is None:
             from lcf.vad.silero import SileroVAD
             vpath = str(settings.runtime.models_path / settings.models["vad"]["silero"]["file"])
@@ -225,6 +233,8 @@ class Engine:
         if persistent and diar_factory is not None and not self._diar_pool and \
                 not any(st.diar for st in new):
             self._release_diar(self._take_diar())   # load the diarizer now, not at first attach
+        if settings.runtime.preload_languages:
+            self.preload_languages(settings.runtime.preload_languages)
 
     def _build_speakers(self, settings: Settings, max_spk: int):
         """Speaker naming / recognition (Milestone 4); None when off or the voice model is missing."""
@@ -256,20 +266,97 @@ class Engine:
             return None                              # already overwritten / not there yet
         return x
 
-    def set_language(self, code: str) -> str:
-        """Switch the caption language while running: the new speech model is loaded, then used
-        from the next sentence on (sentences in progress finish with the old one)."""
+    def set_language(self, code: str, wait: bool = False) -> str:
+        """Switch the caption language while running. Returns "ready" when the switch happened
+        (the model was already loaded) or "loading": the model loads in the background while the
+        current language keeps captioning, then is used from the next sentence on (sentences in
+        progress finish with the old one); `on_language(code, "ready" | "failed", error)` reports
+        the end. With wait=True, loads first and returns "ready" (or raises)."""
         from lcf.asr import languages as L
         if code not in self.s.models.get("asr", {}):
             raise ValueError(f"unknown language {code!r}")
         if not L.installed(self.s, code):
             raise ValueError(f"language {code!r} is not installed")
-        s2 = self.s.model_copy(deep=True)
-        s2.runtime.language = code
-        asr = self._build_asr(s2)                    # may fall back to the CPU, like at start-up
-        self.asr, self.s = asr, s2                   # atomic swap; old model freed when unused
+        with self._lang_lock:
+            self._lang_target = code
+            hit = self._asr_cache.get(code)
+            if hit is not None:
+                self._asr_cache.move_to_end(code)
+                self._use_language(code, *hit)
+                return "ready"
+            if code in self._lang_loading and not wait:
+                return "loading"
+            self._lang_loading.add(code)
+        if wait:
+            self._load_language(code, notify=False, raise_errors=True)
+            return "ready"
+        threading.Thread(target=self._load_language, args=(code,), name=f"load-{code}", daemon=True).start()
+        return "loading"
+
+    def preload_languages(self, codes: list[str]) -> list[str]:
+        """Load these languages in the background without switching, so switching is instant."""
+        from lcf.asr import languages as L
+        started = []
+        for code in codes:
+            if code not in self.s.models.get("asr", {}) or not L.installed(self.s, code):
+                log.warning("cannot preload language %r (unknown or not installed)", code)
+                continue
+            with self._lang_lock:
+                if code in self._asr_cache or code in self._lang_loading:
+                    continue
+                self._lang_loading.add(code)
+            threading.Thread(target=self._load_language, args=(code,), name=f"load-{code}",
+                             daemon=True).start()
+            started.append(code)
+        return started
+
+    @property
+    def languages_loaded(self) -> list[str]:
+        with self._lang_lock:
+            return list(self._asr_cache)
+
+    def _load_language(self, code: str, notify: bool = True, raise_errors: bool = False) -> None:
+        t0 = time.monotonic()
+        try:
+            s2 = self.s.model_copy(deep=True)
+            s2.runtime.language = code
+            asr = self._build_asr(s2)              # may fall back to the CPU, like at start-up
+        except Exception as e:
+            with self._lang_lock:
+                self._lang_loading.discard(code)
+            log.exception("loading caption language %s failed", code)
+            if notify and self.on_language:
+                self.on_language(code, "failed", _short(e))
+            if raise_errors:
+                raise
+            return
+        with self._lang_lock:
+            self._lang_loading.discard(code)
+            self._asr_cache[code] = (asr, s2)
+            switch = self._lang_target == code
+            if switch:
+                self._asr_cache.move_to_end(code)
+                self._use_language(code, asr, s2)
+            self._evict_languages()
+        log.info("language %s loaded in %.1f s%s", code, time.monotonic() - t0, "" if switch else " (preloaded)")
+        if switch and notify and self.on_language:
+            self.on_language(code, "ready", None)
+
+    def _use_language(self, code: str, asr, settings: Settings) -> None:
+        self.asr, self.s = asr, settings            # atomic swap; sessions in progress keep the old one
         log.info("caption language: %s (%s)", code, getattr(asr, "name", ""))
-        return code
+
+    def _evict_languages(self) -> None:
+        """Keep at most `max_language_models` models (only the one in use when keep_language_models
+        is off), plus preloaded ones; the one in use always stays."""
+        rt = self.s.runtime
+        keep = (max(1, rt.max_language_models) if rt.keep_language_models else 1) + len(rt.preload_languages)
+        for code in list(self._asr_cache):
+            if len(self._asr_cache) <= keep:
+                break
+            if code != self.s.runtime.language and code not in rt.preload_languages:
+                del self._asr_cache[code]            # freed once no session uses it
+                log.info("unloaded caption language %s", code)
 
     def set_vocabulary(self, terms: list[str], save: bool = True) -> list[str]:
         """Replace the custom words; the next utterance on every feed uses them."""

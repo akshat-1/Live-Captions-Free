@@ -11,6 +11,12 @@ cuda_lib_dirs = [
   "~/Documents/Diffusion/.venv311/lib/python3.11/site-packages/nvidia/cudnn/lib",
 ]
 vram_limit_mb = 4200            # hard ceiling for our process (ONNX Runtime arenas are capped to fit)
+# Switching caption language loads the new model in the background (a few seconds; the current
+# language keeps captioning meanwhile). Loaded models stay in memory, so switching back is instant.
+keep_language_models = true     # true: models of languages used before stay loaded (switch back instantly)
+                                # false: only the language in use is loaded (least memory)
+max_language_models = 2         # with keep_language_models: at most this many loaded (each 0.1-1.2 GB)
+preload_languages = []          # e.g. ["de"]: loaded at start so the first switch is instant too
 
 [audio]
 sample_rate = 16000

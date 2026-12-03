@@ -127,8 +127,9 @@ def main(argv: list[str] | None = None) -> None:
     if a.cmd == "lang":
         if a.code:
             r = call(port, {"op": "set_language", "code": a.code})
-            print(f"{r['language']}: " + ("in use" if r["status"] == "ready" else
-                                          f"downloading ({r.get('size_mb')} MB), switches when done"))
+            print(f"{r['language']}: " + {"ready": "in use",
+                                           "loading": "loading, switches in a few seconds"}.get(
+                r["status"], f"downloading ({r.get('size_mb')} MB), switches when done"))
             return
         for x in call(port, {"op": "languages"}):
             mark = "*" if x["current"] else " "
