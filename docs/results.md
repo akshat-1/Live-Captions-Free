@@ -1,4 +1,4 @@
-# Results — Milestones 1–2 (2026-11-30, cluster results added 2026-12-01)
+# Results — Milestones 1–4 (2026-11-30 … 2026-12-03)
 
 Machine: RTX 3050 Laptop 6 GB, 12 threads, 15 GB RAM, KDE Wayland, PipeWire 1.6.8.
 **Context:** the first laptop runs (Gate 1, first Gate 2 table) were made while another PyTorch job used
@@ -179,6 +179,87 @@ captions). Reports: `reports/gate3-20261201-213322.json`, `reports/gate3-2026120
 
 Bugs found by these runs and fixed: `--app` now also matches the stream title shown by
 `lcf-ctl list`; the Gate 3 recorder no longer stalls when a switched-to feed is silent.
+
+## Milestone 4 — names, custom words, echo guard, transcript, languages (2026-12-03, CPU)
+
+### Gate 4a — name speakers once, recognise them after a restart
+Enrol: replay AMI ES2004a (17.5 min), name each diarizer label after the person who said most of its
+words (what clicking the pills does). Restart. Replay the first 10 min of two later meetings with the
+same four people (ES2004b, ES2004c), then two meetings with other people (IS1009a, IS1009b).
+Voice model: TitaNet-small (CPU, 39 MB); clean speech only (no overlap).
+
+| Check | Measured | Result |
+|---|---|---|
+| Returning people recognised | **5 of 7** (ES2004b 2/3, ES2004c 3/4) | ⚠️ |
+| Clean speech needed before the name appears | 2.6 – 15.8 s (median 5.4 s); 1 of 7 within 3 s | ⚠️ (target was 3 s) |
+| Wrong names | **0** | ✅ |
+| Strangers named (2 meetings, 8 people) | **0** | ✅ |
+
+The two misses are diarizer limits, not voice matching:
+
+* **MEO015** never got a diarizer label of their own in the enrolment meeting. Their label also
+  carried FEE016 and MEE014, so no clean voice was saved.
+* **FEE013 in ES2004b** was split across two labels, and neither had enough clean, single-speaker
+  speech in the 10 minutes.
+
+In real use, naming such a person again in a later meeting saves their voice.
+
+Bugs these runs found, all fixed:
+
+* **Names stuck after the diarizer reused a label.** Label 4 was correctly named FEE016, then
+  carried MEE014 for 300 words under that name. Now an automatic name drops after two recent
+  fingerprints that don't match (about 12 s), and the label is judged again.
+* **A mixed label could blur a saved voice.** Naming a second label with an existing name now only
+  learns from it if it sounds like that person.
+* **Too few frames kept.** The identifier kept only 60 s of diarizer frames. At max replay speed the
+  recogniser ran more than 60 s behind, so most speech was thrown away (3 pieces used in 10 min).
+  It now keeps 300 s, and lines wait for late frames. This made the run-to-run results stable.
+* **Replay ring too short.** The audio ring for replays was raised to 300 s; at max speed the
+  speech was gone before it could be fingerprinted.
+
+How much clean speech the voice model needs (TitaNet-small, AMI, pooled clean speech per person):
+
+| Speech pooled | Right | Wrong | Strangers named |
+|---|---|---|---|
+| 6 s (threshold 0.45) | 100 % | 0 | 0 |
+| 3 s (threshold 0.45) | 83 % | — | — |
+| 2 s (threshold 0.50, used for the first decision) | 75 % | 0 | — |
+
+### Custom words (hotwords)
+Uses beam search with sherpa-onnx hotwords (score 2.0). Only switched on when the word list isn't empty.
+
+| Check | Result |
+|---|---|
+| Extra compute | about 10 % |
+| Normal speech (no list words) | identical text |
+| Fixed by the list | "Ramaswamy", "Sortformer", "Nemotron" |
+| Still wrong | "Prithvi", heard as "Privy" (the model can't spell it from its pieces) |
+
+### Echo guard (microphone without headphones)
+Tested on synthetic speaker-to-mic echo with room reverb, at threshold 0.7.
+
+| Check | Result |
+|---|---|
+| Echo muted | **100 %** after the first second (it first has to prove the echo is real) |
+| Other voices muted (headphones, no echo) | **0 %** |
+| You talking over the call (double talk) | 12–16 % of your frames muted |
+| Learned echo level | 0.28–0.31 (true value 0.30) |
+
+Cost: a few hundred multiply-adds per 32 ms frame.
+
+### Languages
+The language can be switched while the daemon runs, and the choice is remembered.
+
+* **German:** a running daemon switched from English to German and captioned German speech
+  correctly.
+* **Spanish:** installed through `lcf-ctl lang`.
+* **Not done:**
+  * multilingual Nemotron 3.5 with automatic language detection (needs a custom decoder);
+  * Hindi and other Indian languages (only community models exist so far).
+
+### Transcript panel
+Search highlighting, speaker filter, live updates, and back-fill of the whole session on open are
+covered by tests. It has not yet been looked at by eye during a real call.
 
 ## Not yet measured
 * Real-time GPU numbers **while another GPU job is running** (the RTX 3050 was idle for the run above).

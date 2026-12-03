@@ -52,6 +52,7 @@ class _Stream:
     timeline: SpeakerTimeline
     clusters: dict[str, Cluster] = field(default_factory=dict)
     seg_done: dict[str, float] = field(default_factory=dict)   # seg_id -> words processed up to t1
+    waiting: list = field(default_factory=list)                # commits the diarizer hasn't covered yet
 
 
 def label_index(label: str) -> int | None:
@@ -123,7 +124,13 @@ class SpeakerIdentifier:
             try:
                 kind = item[0]
                 if kind == "diar":
-                    self._stream(item[1]).timeline.add(item[2])
+                    st = self._stream(item[1])
+                    st.timeline.add(item[2])
+                    if st.waiting:                         # retry lines that came before their frames
+                        ready = [c for c in st.waiting if c.t1 <= st.timeline.covered_until]
+                        st.waiting = [c for c in st.waiting if c.t1 > st.timeline.covered_until]
+                        for c in ready:
+                            self._commit(c)
                 elif kind == "commit":
                     self._commit(item[1])
                 elif kind == "name":
@@ -148,11 +155,19 @@ class SpeakerIdentifier:
     def _stream(self, sid: str) -> _Stream:
         st = self.streams.get(sid)
         if st is None:
-            st = self.streams[sid] = _Stream(SpeakerTimeline(self.max_speakers, keep_s=60.0))
+            st = self.streams[sid] = _Stream(SpeakerTimeline(self.max_speakers, keep_s=300.0))   # ~15 KB; ASR may lag far behind at max replay speed
         return st
 
     def _commit(self, ev: Commit) -> None:
         st = self._stream(ev.stream_id)
+        if ev.t1 > st.timeline.covered_until:
+            # the line was committed before the diarizer covered it (it is behind, e.g. on a busy
+            # CPU): wait for its frames instead of throwing the speech away
+            st.waiting.append(ev)
+            if len(st.waiting) > 200:
+                st.waiting.pop(0)
+                self.rejects["waited_too_long"] += 1
+            return
         done = st.seg_done.get(ev.seg_id, float("-inf"))
         words = [w for w in ev.words if w.t0 >= done - 1e-6]
         if not words:
