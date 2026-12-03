@@ -3,6 +3,7 @@ name = "lcf"
 version = "0.1.0"
 description = "Live-Captions-Free: local, real-time, multi-speaker captioning engine"
 requires-python = ">=3.11,<3.13"
+license = { text = "MIT" }
 dependencies = [
     "numpy>=1.26",
     # GPU build of sherpa-onnx (Nemotron streaming ASR). Install with:

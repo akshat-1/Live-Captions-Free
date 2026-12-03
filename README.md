@@ -10,6 +10,7 @@
 ![GPU](https://img.shields.io/badge/GPU-NVIDIA%20%E2%89%A5%206%20GB-76b900)
 ![Offline](https://img.shields.io/badge/cloud-none-success)
 ![Status](https://img.shields.io/badge/status-beta-orange)
+[![License: MIT](https://img.shields.io/badge/license-MIT-yellow)](LICENSE)
 
 [Features](#features) · [Quick start](#quick-start) · [Usage](#usage) · [Browser extension](#browser-extension) · [Configuration](#configuration) · [Troubleshooting](#troubleshooting) · [How it works](#how-it-works)
 
@@ -509,6 +510,6 @@ measured on the [AMI Meeting Corpus](https://groups.inf.ed.ac.uk/ami/corpus/).
 
 ## License
 
-A license for this code has not been chosen yet. The speech, speaker and voice-detection models
-are distributed by their authors under their own licenses — see each model's page before
-redistributing them.
+The code is released under the [MIT License](LICENSE). The speech, speaker and voice-detection
+models are not part of this repository: they are downloaded from their authors and come with their
+own licenses — see each model's page before redistributing them.
