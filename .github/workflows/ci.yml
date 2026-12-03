@@ -69,6 +69,46 @@ jobs:
       - name: Smoke tests
         run: python -m pytest -s -ra tests/test_smoke.py
 
+  # The one-command quick start scripts: fresh venv, install, models, then start the service.
+  quickstart:
+    name: quickstart (${{ matrix.os }})
+    needs: test
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    env:
+      LCF_MODELS_DIR: ${{ github.workspace }}/.models
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Model cache
+        uses: actions/cache@v4
+        with:
+          path: .models
+          key: models-cpu-v1-${{ hashFiles('lcf/cli/models.py') }}
+          enableCrossOsArchive: true
+      - name: start.sh --setup-only
+        if: runner.os != 'Windows'
+        run: ./start.sh --setup-only
+      - name: start.bat -SetupOnly
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: start.bat -SetupOnly
+      - name: Service starts and answers
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then B=.venv/Scripts; else B=.venv/bin; fi
+          $B/lcf-daemon --cpu --no-save > daemon.log 2>&1 &
+          for i in $(seq 120); do $B/lcf-ctl status > status.json 2>/dev/null && break; sleep 2; done
+          cat daemon.log; cat status.json
+          grep -q '"feeds"' status.json
+          kill %1 || true
+
   # Browser extension: builds, manifests are valid JSON, scripts parse.
   extension:
     runs-on: ubuntu-latest

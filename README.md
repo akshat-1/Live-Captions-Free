@@ -73,6 +73,22 @@ The best experience (always-on-top over fullscreen, window docking, global short
 
 ## Quick start
 
+One script sets everything up on the first run (Python environment, packages, ~1.1 GB of models)
+and then starts the captioning service and the caption bar. Later runs just launch.
+
+| | |
+|---|---|
+| Linux / macOS | `./start.sh` |
+| Windows | double-click `start.bat` (or run `.\start.bat` in a terminal) |
+
+It needs Python 3.11 or 3.12 (or [uv](https://docs.astral.sh/uv/)). It runs on the CPU unless the
+CUDA build of sherpa-onnx is installed (see the GPU setup below). Close the caption bar to stop everything. Options:
+`--cpu` / `--gpu`, `--setup-only`, `--no-overlay`, and `-- <lcf-daemon args>` (Windows: `-Cpu`,
+`-Gpu`, `-SetupOnly`, `-NoOverlay`, `-DaemonArgs "--mic"`). The service log goes to `logs/daemon.log`.
+On macOS, allow **Screen & System Audio Recording** for your terminal the first time.
+
+### Manual setup with the GPU (Linux)
+
 ```bash
 # 1. Get the code
 git clone https://github.com/akshat-1/Live-Captions-Free.git
