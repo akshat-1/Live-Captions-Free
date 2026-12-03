@@ -8,7 +8,8 @@ Start your screen recorder (Spectacle: Meta+Shift+R, or "Record screen"), then r
      plus German and Spanish LibriVox readings (public domain, downloaded once), with the step
      being shown written at the top;
   2. starts a separate lcf-daemon (its own sessions DB in scratch/demo: your saved voices and
-     transcripts are not touched) and the caption bar;
+     transcripts are not touched; German and Spanish preloaded so switching is instant) and the
+     caption bar;
   3. plays the video in mpv, and at fixed points: attaches mpv, names two speakers, opens the
      transcript panel, changes text size, switches language to German, Spanish and back;
   4. exports the transcript to Markdown and stops everything.
@@ -51,7 +52,7 @@ CARDS = [
     (46, 56, "Then “Sam” for Speaker 2  ·  their voices are recognised in later sessions"),
     (56, 66, "Searchable transcript of the whole session"),
     (66, 74, "Text size"),
-    (74, 91.6, "Switch language: Deutsch  ·  Heine, Die schlesischen Weber"),
+    (74, 91.6, "Switch to Deutsch (preloaded: instant)  ·  Heine, Die schlesischen Weber"),
     (91.6, 106.8, "Español  ·  Esopo, La zorra y las uvas"),
     (106.8, 120, "Export Markdown / SRT / WebVTT  ·  github.com/akshat-1/Live-Captions-Free"),
 ]
@@ -163,7 +164,8 @@ def main() -> None:
     conf = OUT / "demo.toml"
     db = OUT / "demo-sessions.db"
     db.unlink(missing_ok=True)
-    conf.write_text(f'[server]\nsessions_db = "{db}"\n')
+    # German and Spanish are preloaded at start ([runtime] preload_languages), so the switches are instant
+    conf.write_text(f'[server]\nsessions_db = "{db}"\n\n[runtime]\npreload_languages = ["de", "es"]\n')
     procs = []
     try:
         d = subprocess.Popen([str(bin_ / "lcf-daemon"), "--config", str(conf), "--lang", "en",

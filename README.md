@@ -305,6 +305,18 @@ preload_languages = []        # e.g. ["de", "es"]: loaded at start, kept, so eve
 | `keep_language_models = true` (default) | up to `max_language_models` models | back to a recent language: instant |
 | `preload_languages = [...]` | those models too, from the start | to those languages: always instant |
 
+Measured switch times (RTX 3050 Laptop, GPU path; captions keep running in the old language while loading):
+
+| Switch | `keep_language_models = true` (default) | `keep_language_models = false` / `--unload-languages` |
+|---|---|---|
+| English → German, first time | 2.4 s, in the background | 2.4 s, then English is freed |
+| back to English | instant | 1.2 s (reloads) |
+| back to German | instant | reloads again |
+| to a language in `preload_languages` | instant | instant |
+
+With the default `max_language_models = 2`, loading a third language (Spanish: 3.6 s) frees the least
+recently used one. On a busy machine (e.g. while screen recording) first loads took up to 6 s.
+
 A model takes about 0.1–0.3 GB (other languages) or 1.2 GB (English, GPU memory on the GPU path).
 For a single run, `lcf-daemon --unload-languages` is the same as `keep_language_models = false`
 (with the start scripts: `./start.sh -- --unload-languages`, `start.bat -DaemonArgs "--unload-languages"`).
