@@ -261,6 +261,24 @@ The language can be switched while the daemon runs, and the choice is remembered
 Search highlighting, speaker filter, live updates, and back-fill of the whole session on open are
 covered by tests. It has not yet been looked at by eye during a real call.
 
+## Word error rate on LibriSpeech (2026-12-03, GitHub Actions, CPU)
+
+Public test sets, so the speech model can be compared with other systems. Run by
+`.github/workflows/benchmark.yml` (`python -m lcf.bench.wer`), 8 shards per set, run 47091974614.
+Nemotron Speech Streaming 0.6B, INT8, CPU, fed in 160 ms streaming chunks with greedy decoding,
+each utterance on its own (no VAD, no speaker model). Text normalised with Whisper's English normaliser.
+
+| Test set | Utterances | Words | WER |
+|---|---|---|---|
+| LibriSpeech test-clean | 2,620 | 52,829 | **2.62 %** |
+| LibriSpeech test-other | 2,939 | 52,664 | **5.92 %** |
+
+70 % of test-clean utterances have no error. The worst ones are rare names and sound-alikes
+("Stephanos Dedalos" → "Stefano Stedl", "hedge a fence" → "hedge offence").
+
+Speed on these 4-vCPU runners (4 threads): 0.8× real time on test-clean, 0.9× on test-other, i.e.
+slower than live. The CPU path needs more or faster cores than a small cloud VM.
+
 ## Not yet measured
 * Real-time GPU numbers **while another GPU job is running** (the RTX 3050 was idle for the run above).
 

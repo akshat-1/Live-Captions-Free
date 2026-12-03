@@ -309,17 +309,33 @@ Set `LCF_MODELS_DIR` to keep the models somewhere else.
 
 ## Performance
 
-Measured on an RTX 3050 Laptop (6 GB), full details in [`docs/results.md`](docs/results.md).
+Measured on an RTX 3050 Laptop (6 GB) unless noted; how each number is produced is in
+[`docs/results.md`](docs/results.md), and every one comes from a script in `lcf/bench/` that can be re-run.
+
+**Speed and resources**
 
 | | Result | Target |
 |---|---|---|
 | "Speaking…" marker after speech starts (p95) | 0.46 s | ≤ 0.5 s |
-| Speaker-labelled caption after a word ends (p95) | 1.47 s | ≤ 1.8 s |
-| Words given the right speaker — AMI meeting corpus, 16 test meetings | 93.7 % | ≥ 85 % |
-| Captions produced from 6 min of silence and music | 0 words | 0 |
-| Peak GPU memory (speech + speaker models) | 2.9 GB | ≤ 4.2 GB |
+| First live words after a turn starts | median 0.95 s, p95 1.58 s | — |
+| Speaker-labelled caption after a word ends (p95) | 1.47 s GPU · 1.64 s CPU (16-core Xeon) | ≤ 1.8 s |
 | Engine lag during a 20-minute live session (p95) | 105 ms | < 300 ms |
+| Peak GPU memory (speech + speaker models) | 2.9 GB | ≤ 4.2 GB |
 | Switching to another feed | 0.04 s | < 1 s |
+
+**Accuracy**
+
+| | Result | Notes |
+|---|---|---|
+| Word error rate, LibriSpeech test-clean / test-other | **2.62 %** / **5.92 %** | public test sets; streaming 160 ms chunks, CPU INT8 model, Whisper normaliser ([benchmark workflow](.github/workflows/benchmark.yml)) |
+| Words given the right speaker — AMI meetings, 16 test meetings | 93.7 % | 4 speakers each; ≥ 85 % target |
+| Captions produced from 6 min of silence and music | 0 words | no hallucinated text |
+| Named people recognised in later meetings (AMI) | 5 of 7, **0 wrong names**, 0 of 8 strangers named | median 5.4 s of clean speech before the name appears |
+| Echo guard (mic without headphones, simulated room echo) | 100 % of echo muted after the first second · 0 % of non-echo speech muted · 12–16 % of your frames muted while talking over the call | |
+
+On a 4-vCPU cloud machine (GitHub Actions) the English model decoded at 0.8–0.9× real time, i.e.
+too slow for live captions: the CPU path needs a fast CPU with more cores (it keeps up on a 16-core
+Xeon), otherwise use the GPU or `--no-diar`.
 
 Known limits: up to **4 simultaneous speakers**; two very similar voices are sometimes confused
 (2 of 16 test meetings scored ~72 %); speaker labels restart when you switch feeds (named voices
@@ -424,6 +440,7 @@ labels) via `./start.sh -- --no-diar` / `start.bat -DaemonArgs "--no-diar"`.
 Everything runs on ONNX Runtime (no PyTorch at run time). Design decisions and their reasons:
 [`docs/adr/0001-architecture.md`](docs/adr/0001-architecture.md) (engine) and
 [`docs/adr/0002-live-feeds-overlay.md`](docs/adr/0002-live-feeds-overlay.md) (service, bar, extension).
+What is borrowed and what is built: [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
 ## Privacy
 
