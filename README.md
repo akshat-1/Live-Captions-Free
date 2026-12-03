@@ -4,8 +4,9 @@
 
 **Real-time, speaker-labelled captions for any video, call, stream or file — running entirely on your own computer.**
 
-![Platform](https://img.shields.io/badge/platform-Linux%20(PipeWire)-informational)
-![Python](https://img.shields.io/badge/python-3.11-blue)
+![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-informational)
+![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
+[![CI](https://github.com/akshat-1/Live-Captions-Free/actions/workflows/ci.yml/badge.svg)](https://github.com/akshat-1/Live-Captions-Free/actions/workflows/ci.yml)
 ![GPU](https://img.shields.io/badge/GPU-NVIDIA%20%E2%89%A5%206%20GB-76b900)
 ![Offline](https://img.shields.io/badge/cloud-none-success)
 ![Status](https://img.shields.io/badge/status-beta-orange)
@@ -40,8 +41,10 @@ transcript storage all happen locally; no audio or text ever leaves your machine
 - **Captions anything** — any app playing audio (browser tabs, Zoom, Discord, mpv, VLC…), stream
   URLs (HLS / RTSP / RTMP), local files, and your microphone. Only the chosen app is heard: system
   sounds and other apps are never captioned.
-- **Floating caption bar** — minimal, click-through, stays above fullscreen video (Wayland
-  layer-shell), docks to the bottom of the captioned app's window and follows it.
+- **Floating caption bar** — minimal, click-through, stays above fullscreen video. On KDE it also
+  docks to the bottom of the captioned app's window and follows it.
+- **Linux, Windows and macOS** — per-app capture with each system's own audio API (PipeWire,
+  WASAPI process loopback, ScreenCaptureKit); one start script sets everything up.
 - **Switch feeds instantly** — pick another app from the bar; models stay loaded (≈ 0.02 s switch).
 - **Browser extension** — "Caption this tab" for Firefox-family browsers and Chrome, with captions
   drawn *inside* the page so they stay visible in fullscreen web video.
@@ -59,19 +62,29 @@ transcript storage all happen locally; no audio or text ever leaves your machine
 
 ## Requirements
 
-| | Minimum | Tested on |
-|---|---|---|
-| OS | Linux with **PipeWire** (Wayland or X11) | Arch-based, KDE Plasma 6 Wayland, PipeWire 1.6 |
-| GPU | NVIDIA, **≥ 6 GB**, driver supporting **CUDA 13** | RTX 3050 Laptop 6 GB |
-| CPU-only | possible, but the speech model needs a fast many-core CPU to keep up in real time | Xeon Gold 6248, 16 cores |
-| Python | **3.11** (engine) · system Python with **PySide6** (caption bar) | 3.11.14 · 3.14 + PySide6 6.11 |
-| Tools | `ffmpeg`, `pw-record` / `pw-dump` (PipeWire utilities) | |
-| Disk | ~2 GB for models | |
+| | Linux | Windows | macOS |
+|---|---|---|---|
+| OS version | any with **PipeWire** (Wayland or X11) | **11** (Windows 10 only from build 20348) | **13 Ventura** or newer |
+| Per-app capture | PipeWire (`pw-record`, `pw-dump`) | WASAPI process loopback | ScreenCaptureKit (asks for permission once) |
+| Caption bar | distro **PySide6** (best: KDE Plasma Wayland) or pip PySide6 | pip PySide6 (installed by the script) | pip PySide6 (installed by the script) |
+| Global shortcuts | KDE (`lcf-ctl install-shortcuts`) | built in (Ctrl+Alt+…) | — (use the bar's **•••** menu) |
+| GPU | NVIDIA **≥ 6 GB**, CUDA 13 driver (optional) | CPU (NVIDIA GPU possible, untested) | CPU (Apple Silicon or Intel) |
 
-The best experience (always-on-top over fullscreen, window docking, global shortcuts) is on
-**KDE Plasma (Wayland)**. Other desktops work with a regular always-on-top window.
+All systems: **Python 3.11 or 3.12**, ~1.1 GB of disk for the CPU models (~2 GB with the GPU
+models). `ffmpeg` is used when installed, otherwise a bundled copy.
+
+On the CPU, the speech model needs a reasonably fast multi-core CPU to keep up in real time; the
+GPU path is the one measured in [Performance](#performance). Tested on: Arch-based Linux with KDE
+Plasma 6 Wayland, PipeWire 1.6 and an RTX 3050 Laptop 6 GB. Windows and macOS are tested
+automatically in CI (install, unit tests, captioning a recording on the CPU); live capture there
+has not been tested on real machines as much yet.
 
 ## Quick start
+
+```bash
+git clone https://github.com/akshat-1/Live-Captions-Free.git
+cd Live-Captions-Free
+```
 
 One script sets everything up on the first run (Python environment, packages, ~1.1 GB of models)
 and then starts the captioning service and the caption bar. Later runs just launch.
@@ -85,16 +98,25 @@ It needs Python 3.11 or 3.12 (or [uv](https://docs.astral.sh/uv/)). It runs on t
 CUDA build of sherpa-onnx is installed (see the GPU setup below). Close the caption bar to stop everything. Options:
 `--cpu` / `--gpu`, `--setup-only`, `--no-overlay`, and `-- <lcf-daemon args>` (Windows: `-Cpu`,
 `-Gpu`, `-SetupOnly`, `-NoOverlay`, `-DaemonArgs "--mic"`). The service log goes to `logs/daemon.log`.
-On macOS, allow **Screen & System Audio Recording** for your terminal the first time.
+On macOS, allow **Screen & System Audio Recording** for your terminal the first time
+(*System Settings → Privacy & Security*), then run the script again.
 
-### Manual setup with the GPU (Linux)
+Click **Choose what to caption** on the bar, pick the app that is playing audio — done.
+
+If you prefer doing it by hand (any OS, CPU):
 
 ```bash
-# 1. Get the code
-git clone https://github.com/akshat-1/Live-Captions-Free.git
-cd Live-Captions-Free
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -e ".[overlay]"
+lcf-models fetch --cpu-only
+lcf-daemon --cpu        # terminal 1: the captioning service (keeps the models loaded)
+lcf-overlay             # terminal 2: the floating caption bar
+```
 
-# 2. Create the environment (uv: https://docs.astral.sh/uv/)
+### Setup with an NVIDIA GPU (Linux)
+
+```bash
+# 1. Create the environment (uv: https://docs.astral.sh/uv/)
 uv venv --python 3.11 .venv-lcf
 uv pip install --python .venv-lcf -e . \
   "sherpa-onnx==2.0.3+cuda13.cudnn9.onnxruntime1.28.2" \
@@ -104,10 +126,10 @@ uv pip install --python .venv-lcf "nvidia-cuda-runtime>=13,<14" "nvidia-cublas>=
   "nvidia-cuda-nvrtc>=13,<14" "nvidia-nvjitlink>=13,<14" "nvidia-cufft>=12,<13" \
   "nvidia-curand>=10.4,<11" "nvidia-cudnn-cu13>=9,<10"
 
-# 3. Download the models (once; everything runs offline afterwards)
+# 2. Download the models (once; everything runs offline afterwards)
 .venv-lcf/bin/lcf-models fetch          # ~2 GB, or `fetch --cpu-only` for ~1.1 GB
 
-# 4. Caption bar dependency (system Python)
+# 3. Caption bar dependency (system Python)
 sudo pacman -S pyside6                  # Debian/Ubuntu: sudo apt install python3-pyside6.qtwidgets
                                         # Fedora: sudo dnf install python3-pyside6
 ```
@@ -120,7 +142,7 @@ lcf-daemon          # terminal 1: the captioning service (keeps the models loade
 lcf-overlay         # terminal 2: the floating caption bar
 ```
 
-Click **Choose what to caption** on the bar, pick the app that is playing audio — done.
+After this, `./start.sh` uses `.venv-lcf` and runs on the GPU automatically.
 
 ## Usage
 
@@ -131,34 +153,34 @@ Click **Choose what to caption** on the bar, pick the app that is playing audio 
 | Choose what to caption | click **•••** on the bar (or the bar itself when nothing is attached) |
 | Caption yourself as "You" | **•••** → *My microphone* → pick a microphone |
 | Name a speaker | click their label (e.g. *Speaker 2*) → type a name; recognised next time too |
-| Search what was said | **•••** → *Transcript…* (or **Meta+Ctrl+T**) |
+| Search what was said | **•••** → *Transcript…* (or the transcript shortcut below) |
 | Names, products, jargon | **•••** → *Custom words…* (one per line) |
 | Language | **•••** → *Language* → pick one (downloads once if needed) |
 | Move the bar | drag the **dots** on its left edge up or down · double-click them to reset |
 | Pause / stop | **•••** → *Pause* / *Stop captioning* |
 | Text size | **•••** → *Text size* |
 | Save the transcript | **•••** → *Save transcript* → Markdown / SRT / WebVTT |
-| Hide / show | **•••** → *Hide captions*, the tray icon, or **Meta+Ctrl+C** |
+| Hide / show | **•••** → *Hide captions*, the tray icon, or the show / hide shortcut below |
 
 Everything except the dots and the **•••** button is click-through, so the bar never blocks the
-video controls under it. When a feed is attached, the bar docks to the bottom of that app's window
-and follows it when it moves, resizes or goes fullscreen. When nobody is speaking (or the video is
+video controls under it. On KDE, when a feed is attached, the bar docks to the bottom of that app's
+window and follows it when it moves, resizes or goes fullscreen; elsewhere it stays where you put it. When nobody is speaking (or the video is
 paused) it shrinks to a small pill.
 
-### Global shortcuts (KDE)
+### Global shortcuts
 
-```bash
-lcf-ctl install-shortcuts
-```
+| Action | KDE (Linux) | Windows |
+|---|---|---|
+| show / hide captions | **Meta+Ctrl+C** | **Ctrl+Alt+C** |
+| pause / resume | **Meta+Ctrl+P** | **Ctrl+Alt+P** |
+| unlock the bar to move / resize it | **Meta+Ctrl+U** | **Ctrl+Alt+U** |
+| transcript panel | **Meta+Ctrl+T** | **Ctrl+Alt+T** |
 
-| Shortcut | Action |
-|---|---|
-| **Meta+Ctrl+C** | show / hide captions |
-| **Meta+Ctrl+P** | pause / resume |
-| **Meta+Ctrl+U** | unlock the bar to move / resize it |
-| **Meta+Ctrl+T** | transcript panel |
-
-Change them in *System Settings → Keyboard → Shortcuts* (search "Live captions").
+- **KDE**: run `lcf-ctl install-shortcuts` once; change them in *System Settings → Keyboard →
+  Shortcuts* (search "Live captions").
+- **Windows**: active while the caption bar runs, nothing to install.
+- **macOS** and other Linux desktops: use the bar's **•••** menu, or bind `lcf-ctl overlay toggle`
+  (etc.) to keys in your system's shortcut settings.
 
 ### Command line
 
@@ -204,7 +226,7 @@ lcf-ctl export --format srt -o talk.srt             # subtitles for a recording
 lcf-ctl export --format vtt --session 20261201-2108 # a specific session (id prefix)
 ```
 
-Sessions are stored in `~/.local/share/lcf/sessions.db` (SQLite).
+Sessions are stored in `sessions.db` (SQLite) in the data folder — see [Where files go](#where-files-go).
 
 ### Terminal-only mode
 
@@ -231,8 +253,8 @@ python3 extension/build.py        # creates extension/dist/firefox and extension
 
 | Browser | Install | Audio source |
 |---|---|---|
-| Firefox, LibreWolf, FireDragon | `about:debugging` → *This Firefox* → *Load Temporary Add-on…* → `extension/dist/firefox/manifest.json` | the tab's own PipeWire stream (Firefox has no tab-capture API) |
-| Chrome / Chromium | `chrome://extensions` → *Developer mode* → *Load unpacked* → `extension/dist/chrome` | `tabCapture`; the tab stays audible |
+| Firefox, LibreWolf, FireDragon | `about:debugging` → *This Firefox* → *Load Temporary Add-on…* → `extension/dist/firefox/manifest.json` | Linux: the tab's own PipeWire stream · Windows / macOS: the whole browser's audio (Firefox has no tab-capture API) |
+| Chrome / Chromium / Edge | `chrome://extensions` → *Developer mode* → *Load unpacked* → `extension/dist/chrome` | `tabCapture`: just that tab, which stays audible (all systems) |
 
 Then click the toolbar icon (or **Alt+Shift+C**) → **Caption this tab**. `lcf-daemon` must be
 running. Temporary Firefox add-ons are removed when the browser restarts; load it again, or sign
@@ -272,7 +294,17 @@ port = 8765             # if taken, the next free port is used automatically
 | `[fusion]` | how long to wait for speaker evidence, anti-flicker, line breaks |
 | `[server]` | daemon port, allowed browser origins, session database |
 
-The caption bar remembers its own position and text size in `~/.config/lcf/overlay.json`.
+The caption bar remembers its own position and text size in `overlay.json` in the config folder.
+
+### Where files go
+
+| | Linux | Windows | macOS |
+|---|---|---|---|
+| Models | `~/.cache/lcf/models` | `%LOCALAPPDATA%\lcf\cache\models` | `~/Library/Caches/lcf/models` |
+| Settings (bar, language, custom words) | `~/.config/lcf` | `%APPDATA%\lcf` | `~/Library/Application Support/lcf` |
+| Transcripts and saved voices (`sessions.db`) | `~/.local/share/lcf` | `%APPDATA%\lcf` | `~/Library/Application Support/lcf` |
+
+Set `LCF_MODELS_DIR` to keep the models somewhere else.
 
 ## Performance
 
@@ -331,15 +363,40 @@ Several tabs are playing at once. Pause the others, or pick the right app from t
 <details>
 <summary><b>The bar does not stay above fullscreen video</b></summary>
 
-Always-on-top over fullscreen needs a compositor with the layer-shell protocol (KDE Plasma,
-Sway, Hyprland…). On other desktops, use the browser extension's in-page captions for fullscreen.
+Linux: always-on-top over fullscreen needs a compositor with the layer-shell protocol (KDE Plasma,
+Sway, Hyprland…). Windows: games and players in *exclusive* fullscreen draw over every window; use
+borderless / windowed fullscreen. Anywhere: the browser extension's in-page captions stay visible
+in fullscreen web video.
+</details>
+
+<details>
+<summary><b>macOS: no apps in the list, or no sound captured</b></summary>
+
+Allow your terminal (or Python) under *System Settings → Privacy & Security → Screen & System Audio
+Recording* (called *Screen Recording* before macOS 15), quit the terminal completely and start again. Capture needs macOS 13 or newer.
+</details>
+
+<details>
+<summary><b>Windows: the app is not in the list</b></summary>
+
+Only apps that have opened an audio session appear: start playing something first. Per-app capture
+needs Windows 11 (Windows 10 only from build 20348; regular Windows 10 21H2/22H2 builds are older). If `start.bat` closes immediately, run it
+from a terminal to read the error; Python 3.11 or 3.12 must be installed (`winget install
+Python.Python.3.12`).
+</details>
+
+<details>
+<summary><b>Captions lag behind on the CPU</b></summary>
+
+The CPU path needs a fast multi-core CPU. Close heavy programs, or run with `--no-diar` (no speaker
+labels) via `./start.sh -- --no-diar` / `start.bat -DaemonArgs "--no-diar"`.
 </details>
 
 ## How it works
 
 ```
  app / tab / stream / file / mic
-        │  (PipeWire per-app capture, ffmpeg, browser extension)
+        │  (per-app capture: PipeWire / WASAPI / ScreenCaptureKit; ffmpeg; browser extension)
         ▼
  ┌─────────────────────────── lcf-daemon ───────────────────────────┐
  │  ring buffer + clock ──► voice detector ──► speech-to-text  ──┐  │
@@ -352,7 +409,8 @@ Sway, Hyprland…). On other desktops, use the browser extension's in-page capti
         caption bar · browser extension    saved transcripts
 ```
 
-1. **Capture** — audio from one application only (PipeWire), a stream, a file, or the browser; the
+1. **Capture** — audio from one application only (PipeWire on Linux, WASAPI process loopback on
+   Windows, ScreenCaptureKit on macOS), a stream, a file, or the browser; the
    microphone is a separate channel that is always "You".
 2. **Speech-to-text** — NVIDIA *Nemotron Speech Streaming* (0.6 B, cache-aware streaming) turns
    speech into words every 160 ms; a voice detector keeps silence and music away from it.
@@ -370,7 +428,8 @@ Everything runs on ONNX Runtime (no PyTorch at run time). Design decisions and t
 
 - All processing is local. The service listens on `127.0.0.1` only.
 - Web pages cannot connect to it: only this project's extensions and local programs are accepted.
-- Transcripts are stored only in `~/.local/share/lcf/sessions.db`; delete the file to remove them.
+- Transcripts and saved voices are stored only in `sessions.db` ([Where files go](#where-files-go));
+  delete the file to remove them.
 - Nothing is uploaded, and there is no telemetry.
 
 ## Development
@@ -378,7 +437,13 @@ Everything runs on ONNX Runtime (no PyTorch at run time). Design decisions and t
 ```bash
 uv pip install --python .venv-lcf -e ".[dev]"
 .venv-lcf/bin/python -m pytest                 # unit, integration and smoke tests
+LCF_SMOKE=1 .venv-lcf/bin/python -m pytest tests/test_smoke.py   # real models on the CPU
 ```
+
+GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on Linux, Windows and
+macOS with Python 3.11 and 3.12: unit tests and the caption bar (offscreen Qt), a smoke test that
+captions a recording with the real models and drives a real `lcf-daemon`, the start scripts from a
+clean checkout, and the browser extension build.
 
 Benchmarks ("gates") reproduce the numbers above; test audio is described in
 [`testdata/README.md`](testdata/README.md):
@@ -394,17 +459,20 @@ lcf-bench live --minutes 20                                            # a live 
 <summary>Project layout</summary>
 
 ```
-lcf/sources/   capture: file replay, ffmpeg streams, PipeWire per-app + mic, browser audio
+lcf/sources/   capture: file replay, ffmpeg streams, PipeWire per-app + mic, browser audio,
+               helpers/ for Windows (WASAPI) and macOS (ScreenCaptureKit) + mic (PortAudio)
+lcf/platform.py  per-OS folders, process checks, ffmpeg
 lcf/vad/       Silero voice gate
 lcf/asr/       streaming speech-to-text adapters (one per model family)
 lcf/diar/      streaming Sortformer (+ worker process on the GPU)
 lcf/fusion/    word ↔ speaker alignment, anti-flicker, tentative / commit / relabel
 lcf/server/    lcf-daemon: WebSocket service, feed switching, port discovery
-lcf/overlay/   caption bar (PySide6, Wayland layer-shell, window docking)
+lcf/overlay/   caption bar (PySide6; Wayland layer-shell + docking, Windows / macOS click-through)
 lcf/sinks/     terminal view, JSONL log, SQLite sessions
 lcf/export.py  Markdown / SRT / VTT export
 lcf/bench/     metrics and benchmark gates
 extension/     browser extension (Firefox family + Chrome)
+start.sh, start.bat   one-command setup + launch
 config/        default.toml (all settings), models.toml (language → model)
 docs/          architecture decisions, results, plans
 ```
@@ -422,6 +490,8 @@ one adapter class implementing `StreamingASREngine`).
 - [x] Echo guard for microphone use without headphones
 - [x] Searchable transcript panel
 - [x] More languages: Deutsch, Español, Français, Русский, 한국어, 中文 + English
+- [x] Windows and macOS (per-app capture, caption bar, CI on all three), one-command start scripts
+- [ ] Windows / macOS: GPU acceleration, KDE-style docking to the captioned window
 - [ ] One multilingual model with automatic language detection (NVIDIA Nemotron 3.5, 40 locales)
 - [ ] Hindi and other Indian languages
 - [ ] Custom vocabulary for languages other than English
@@ -433,7 +503,8 @@ Built on [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx),
 [Nemotron Speech Streaming](https://huggingface.co/nvidia/nemotron-speech-streaming-en-0.6b) and
 [Streaming Sortformer](https://huggingface.co/nvidia/diar_streaming_sortformer_4spk-v2.1) models,
 [Silero VAD](https://github.com/snakers4/silero-vad), NeMo TitaNet (voice fingerprints), the
-sherpa-onnx streaming Zipformer models (other languages), PipeWire, and Qt / PySide6. Accuracy is
+sherpa-onnx streaming Zipformer models (other languages), PipeWire, comtypes / pycaw, PyObjC,
+PortAudio (sounddevice), and Qt / PySide6. Accuracy is
 measured on the [AMI Meeting Corpus](https://groups.inf.ed.ac.uk/ami/corpus/).
 
 ## License
