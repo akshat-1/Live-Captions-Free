@@ -24,9 +24,9 @@ on top of everything, including fullscreen video. Speech recognition, speaker se
 transcript storage all happen locally; no audio or text ever leaves your machine.
 
 <p align="center">
-  <img src="docs/media/demo.gif" width="868" alt="Caption bar captioning a meeting: speakers named Alex and Sam, then switching to German and Spanish">
+  <img src="docs/media/demo.gif" width="868" alt="Caption bar captioning a meeting: the user names two speakers Alex and Sam, then the language is switched to German and Spanish">
   <br><sub>Live on KDE Plasma (top: the step being shown, bottom: the real caption bar). Audio: AMI Meeting
-  Corpus ES2004a (CC BY 4.0) and the German / Spanish model sample clips. Reproduce with
+  Corpus ES2004a (CC BY 4.0) and LibriVox readings (public domain). Names are typed in by the user. Reproduce with
   <code>scripts/demo.py</code>.</sub>
 </p>
 
