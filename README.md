@@ -23,13 +23,12 @@ stream) and shows **what is being said and who is saying it**, in a floating cap
 on top of everything, including fullscreen video. Speech recognition, speaker separation and
 transcript storage all happen locally; no audio or text ever leaves your machine.
 
-```
-  ┌──────────────────────────────────────────────────────────────┐
-  ⋮  Speaker 1  So the first thing we looked at was battery life. •••
-  ⋮  Speaker 2  Right, and it lasted almost two days.
-  ⋮  Which honestly surprised me because…
-  └──────────────────────────────────────────────────────────────┘
-```
+<p align="center">
+  <img src="docs/media/demo.gif" width="868" alt="Caption bar captioning a meeting: speakers named Alex and Sam, then switching to German and Spanish">
+  <br><sub>Live on KDE Plasma (top: the step being shown, bottom: the real caption bar). Audio: AMI Meeting
+  Corpus ES2004a (CC BY 4.0) and the German / Spanish model sample clips. Reproduce with
+  <code>scripts/demo.py</code>.</sub>
+</p>
 
 ## Features
 
