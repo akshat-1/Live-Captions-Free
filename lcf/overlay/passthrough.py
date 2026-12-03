@@ -28,11 +28,16 @@ def ex_style(style: int, ignore: bool) -> int:
     return (style | WS_EX_TRANSPARENT) if ignore else (style & ~WS_EX_TRANSPARENT)
 
 
-class Passthrough:
-    available = sys.platform in ("win32", "darwin")
+NATIVE = {"win32": "windows", "darwin": "cocoa"}      # Qt platform that gives real native windows
 
+
+class Passthrough:
     def __init__(self, widget) -> None:
         from PySide6.QtCore import QTimer
+        from PySide6.QtGui import QGuiApplication
+        # only with the real native window: under e.g. Qt's "offscreen" platform the window id is
+        # not an HWND / NSView, and treating it as one crashes the process
+        self.available = NATIVE.get(sys.platform) == QGuiApplication.platformName()
         self.w = widget
         self.region = None                  # QRegion of interactive parts; None = whole window
         self._ignoring: bool | None = None
@@ -44,6 +49,8 @@ class Passthrough:
     def window_created(self) -> None:
         """Call after the native window exists (and after window flags change)."""
         self._ignoring = None
+        if not self.available:
+            return
         if sys.platform == "darwin":
             try:
                 win = self._nswindow()
@@ -74,6 +81,8 @@ class Passthrough:
         return view.window()
 
     def _set(self, ignore: bool) -> None:
+        if not self.available:
+            return
         try:
             if sys.platform == "win32":
                 u = ctypes.windll.user32

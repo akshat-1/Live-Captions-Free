@@ -152,11 +152,7 @@ def test_windows_com_interfaces_load_and_sessions_list():
     from lcf.sources import capture
     from lcf.sources.helpers import win_loopback as W
     W._interfaces()                                        # comtypes accepts every declaration
-    try:
-        apps = capture.list_apps()                          # runners may have no output device
-        assert isinstance(apps, list)
-    except OSError:
-        pass
+    assert isinstance(capture.list_apps(), list)            # [] when the runner has no output device
 
 
 @windows

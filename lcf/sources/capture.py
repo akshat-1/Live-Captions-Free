@@ -31,7 +31,12 @@ def _win_apps() -> list[PwNode]:
     """Processes with an audio session on the default output device (pycaw)."""
     from pycaw.pycaw import AudioUtilities
     seen: dict[int, PwNode] = {}
-    for s in AudioUtilities.GetAllSessions():
+    try:
+        sessions = AudioUtilities.GetAllSessions()
+    except Exception as e:                                  # COMError: no output device at all
+        log.warning("no audio output device to list apps from (%s)", e)
+        return []
+    for s in sessions:
         proc = getattr(s, "Process", None)
         if proc is None:                                    # "System Sounds"
             continue

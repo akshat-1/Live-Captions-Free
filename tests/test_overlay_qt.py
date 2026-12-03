@@ -16,7 +16,6 @@ def qapp():
 
 
 def test_caption_bar_states_and_click_through(qapp):
-    from PySide6.QtCore import QPoint
     from lcf.overlay.app import CaptionBar, load_conf
     from lcf.overlay.model import CaptionModel
     m = CaptionModel()
@@ -34,11 +33,8 @@ def test_caption_bar_states_and_click_through(qapp):
     bar._update_input()
     pix = bar.grab()
     assert pix.width() > 100 and pix.height() > 20
-    if bar.passthrough.available:                        # Windows / macOS: region tracks the grip
-        reg = bar.passthrough.region
-        assert reg is not None and reg.contains(QPoint(5, 5))
-        assert not reg.contains(QPoint(bar.width() // 2, bar.height() // 2)) or bar._pills
-        bar.passthrough.tick()
+    assert not bar.passthrough.available                 # offscreen: never touch native handles
+    bar.passthrough.tick()
     bar.set_locked(False)
     bar.set_locked(True)
     bar.close()
