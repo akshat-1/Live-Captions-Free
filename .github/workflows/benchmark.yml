@@ -1,0 +1,77 @@
+name: WER benchmark
+
+# Word error rate of the speech model on LibriSpeech (public test sets), CPU INT8 model, streaming.
+# Run by hand: Actions → "WER benchmark" → Run workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "Utterances per shard (0 = all)"
+        default: "0"
+
+jobs:
+  shard:
+    name: ${{ matrix.set }} ${{ matrix.shard }}/8
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        set: [test-clean, test-other]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    env:
+      LCF_MODELS_DIR: ${{ github.workspace }}/.models
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: python -m pip install -e . whisper-normalizer
+      - name: Model cache
+        uses: actions/cache@v4
+        with:
+          path: .models
+          key: models-cpu-v1-${{ hashFiles('lcf/cli/models.py') }}
+          enableCrossOsArchive: true
+      - name: Download models
+        run: lcf-models fetch --cpu-only
+      - name: LibriSpeech cache
+        uses: actions/cache@v4
+        with:
+          path: LibriSpeech/${{ matrix.set }}
+          key: librispeech-${{ matrix.set }}-v1
+      - name: Download ${{ matrix.set }}
+        run: |
+          if [ ! -d LibriSpeech/${{ matrix.set }} ]; then
+            curl -fsSL --retry 3 https://us.openslr.org/resources/12/${{ matrix.set }}.tar.gz | tar xz
+          fi
+      - name: Decode
+        run: python -m lcf.bench.wer run --root LibriSpeech/${{ matrix.set }} --shard ${{ matrix.shard }}/8 --threads 4 --limit ${{ inputs.limit }} --out ${{ matrix.set }}-${{ matrix.shard }}.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wer-${{ matrix.set }}-${{ matrix.shard }}
+          path: ${{ matrix.set }}-${{ matrix.shard }}.json
+
+  total:
+    needs: shard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wer-*
+          merge-multiple: true
+          path: shards
+      - name: Total
+        run: |
+          python -m lcf.bench.wer total shards/*.json --json wer-total.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wer-total
+          path: |
+            wer-total.json
+            shards/*.json
