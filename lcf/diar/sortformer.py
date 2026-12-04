@@ -145,7 +145,12 @@ class StreamingSortformer:
         so.log_severity_level = 3
         so.intra_op_num_threads = num_threads
         providers: list = ["CPUExecutionProvider"]
+        from lcf import cuda_libs
+        if provider == "cuda" and not cuda_libs.claim_cuda("ort"):
+            log.warning("diarizer on the CPU: sherpa-onnx already uses CUDA in this process")
+            provider = "cpu"
         if provider == "cuda":
+            so.add_session_config_entry("session.use_device_allocator_for_initializers", "1")
             providers.insert(0, ("CUDAExecutionProvider", {
                 "arena_extend_strategy": "kSameAsRequested",
                 "gpu_mem_limit": int(gpu_mem_limit_mb) * 1024 * 1024,

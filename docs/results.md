@@ -289,3 +289,80 @@ slower than live. The CPU path needs more or faster cores than a small cloud VM.
   resource watchdog (Milestone 4) should use a small streaming model (e.g. a 20–100 M Zipformer /
   FastConformer-CTC from sherpa-onnx).
 * RAM: the CPU INT8 recogniser costs ~1.3 GB of process memory (ONNX Runtime pre-packs weights).
+
+## Less GPU memory: own speech-model runner and device profiles (2026-12-05, branch `gpu-lite`)
+
+Plan: `Live-Captions-Free-Plan-to-Drastically-Reduce-the-GPU-Requirement.md` (milestones G1, G2).
+Checks to repeat on other machines: [`docs/manual/G2-device-profiles.md`](manual/G2-device-profiles.md).
+Report files below are local (`reports/` is not committed); re-create them with the commands given.
+RTX 3050 Laptop 6 GB, i5-13420H (4 performance + 4 efficiency cores), GPU otherwise idle.
+
+### G1: where the memory goes (`python -m lcf.bench.profile`, `reports/profile.json`)
+
+Each stage alone in its own process, 60 s of ES2004a in live-sized chunks.
+
+| Stage | Peak GPU MB | Peak RAM MB | × real time |
+|---|---|---|---|
+| speech model, GPU FP16 (sherpa-onnx) | 2,278 | 1,437 | 0.105 |
+| speech model, CPU INT8, 2 / 4 threads | 0 | 1,359 / 1,425 | 0.59 / 0.58 |
+| speech model, INT8 files on the CUDA provider | 282 | 2,033 | 0.62 (INT8 ops fall back to the CPU) |
+| diarizer, GPU | 632 | 1,474 | 0.138 |
+| diarizer, CPU, 2 / 4 / 6 threads | 0 | 955 | 0.85 / 0.60 / 0.63 |
+| voice detector, CPU | 0 | 81 | 0.003 |
+| voice fingerprint, CPU | 0 | 175 | 21 ms per 3 s clip |
+
+**Finding 1.** The FP16 speech model has 1.16 GB of weights but takes 2.2 GB right after loading:
+ONNX Runtime's default GPU arena grows in powers of two (1, 2, 4 … 1024 MB regions → 2 GB for
+1.16 GB). sherpa-onnx does not expose the arena options. The same encoder in our own session with
+`session.use_device_allocator_for_initializers` + `kSameAsRequested`: **2,144 → 1,278 MB** after load.
+
+**Finding 2.** The diarizer is *not* cheap on the CPU (0.6 × real time on 4 threads; 6 threads do
+not help on this 4-P-core CPU; a dynamic-INT8 copy was no faster, 0.545 vs 0.561, so it was dropped).
+
+### The new runner (`lcf/asr/nemo_ort.py`)
+
+A port of sherpa-onnx 2.0.3's NeMo streaming path (kaldi-native-fbank features, 25-frame windows
+moved by 16, greedy and modified beam search with hotword biasing) on the `onnxruntime-gpu` wheel.
+Used for the English model on the GPU (`[asr] engine = "auto"`); the CPU path is unchanged
+(sherpa-onnx, INT8). Because the diarizer uses the same runtime, both now share one process and one
+CUDA context (before: a worker process, because two ONNX Runtime CUDA builds crash one process).
+Other languages (sherpa-onnx) run on the CPU when English holds the GPU; English → German → English
+switching was checked in one process.
+
+| Check (GPU, FP16) | sherpa-onnx | new runner |
+|---|---|---|
+| 60 s of ES2004a, greedy: words and timestamps | 57 | 57, all identical |
+| GPU memory | 2,278 MB | **1,454 MB** |
+| × real time (60 s clip) | 0.123 | 0.111 |
+| LibriSpeech test-clean, 655 utterances (shard 0/4), greedy | 324 errors / 13,352 words (2.43 %) | 327 (2.45 %) |
+| … modified beam search | 325 (2.43 %) | 327 (2.45 %) |
+
+(simple normaliser, so not comparable to the 2.62 % above.) The two runners differ in 11 of 655
+utterances greedy and 20 with beam search, by a word or a comma: the bundled ONNX Runtime 1.28 and
+the wheel's 1.32 compute FP16 slightly differently, which flips close decisions.
+
+### G2: profiles, full ES2004a (17.5 min) in real time + 3 min noise + 3 min music
+
+Reports: `reports/g2/gpu/`, `reports/g2/gpu-lite/` (`lcf-bench asr-diar --asr-device cuda --diar-device cuda|cpu`).
+
+| | before (2026-12-01) | `gpu` | `gpu-lite` (diarizer on CPU) |
+|---|---|---|---|
+| Peak GPU memory | 3,278 MB (2,942 after the arena fix) | **2,048 MB** | **1,486 MB** |
+| Word → speaker accuracy | 99.1 % | 99.0 % | 99.2 % |
+| Speaker-labelled line after the word ends, p95 | 1.474 s | 1.480 s | 2.446 s |
+| First feedback, p95 | 0.461 s | 0.462 s | 0.462 s |
+| Words committed with a guessed speaker | — | 0.1 % | 3.0 % |
+| Engine lag p95 / max | 54 / 124 ms | 59 / 107 ms | 67 / 144 ms |
+| Silence + music | 0 words | 0 words | 0 words |
+| Lost audio | 0 | 0 | 0 |
+| Peak RAM | 2,884 MB | 2,964 MB | 2,461 MB |
+
+`gpu-lite` with the normal 1.5 s fusion wait (5-min excerpt): 62 % of words committed with a
+guessed speaker and accuracy 94.4 %, because a CPU diarizer step took 0.40 s (p95 0.58 s) per
+0.48 s. With `max_wait_ms` 2500 (set automatically when the diarizer is on the CPU): 99.7 % on the
+same excerpt, 99.2 % on the full meeting. The cost is ~1 s later speaker labels (p95 2.45 s): it
+misses the 1.8 s GPU target and meets the plan's 2.5 s lite-tier target.
+
+Not re-run yet: the 16-meeting AMI set (93.7 %) and the speaker-naming gate (Gate 4a). The diarizer
+model, its settings and its runtime are unchanged, so those numbers should not move, but they have
+not been measured on this branch.

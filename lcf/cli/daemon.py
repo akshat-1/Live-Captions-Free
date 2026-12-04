@@ -18,7 +18,9 @@ def main(argv: list[str] | None = None) -> None:
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--config", help="TOML file overriding config/default.toml")
     p.add_argument("--port", type=int)
-    p.add_argument("--cpu", action="store_true", help="run the models on the CPU")
+    p.add_argument("--cpu", action="store_true", help="run the models on the CPU (= --profile cpu)")
+    p.add_argument("--profile", choices=["auto", "gpu", "gpu-lite", "cpu"],
+                   help="which model runs where (default: auto, from the free GPU memory)")
     p.add_argument("--no-diar", action="store_true")
     p.add_argument("--no-save", action="store_true", help="do not save the session to SQLite")
     p.add_argument("--app", help="attach this application at start")
@@ -37,7 +39,9 @@ def main(argv: list[str] | None = None) -> None:
     from lcf.server.daemon import Daemon
     over: dict = {}
     if a.cpu:
-        over = {"asr": {"provider": "cpu"}, "diar": {"provider": "cpu"}}
+        over = {"asr": {"provider": "cpu"}, "diar": {"provider": "cpu"}, "runtime": {"profile": "cpu"}}
+    if a.profile:
+        over.setdefault("runtime", {})["profile"] = a.profile
     if a.no_diar:
         over.setdefault("diar", {})["enabled"] = False
     if a.port:

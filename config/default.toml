@@ -11,6 +11,11 @@ cuda_lib_dirs = [
   "~/Documents/Diffusion/.venv311/lib/python3.11/site-packages/nvidia/cudnn/lib",
 ]
 vram_limit_mb = 4200            # hard ceiling for our process (ONNX Runtime arenas are capped to fit)
+# Which model runs where. auto = the first that fits in the GPU memory that is free at start:
+#   gpu       speech model + diarizer on the GPU  (~2.0 GB)   speaker-labelled lines p95 ~1.5 s
+#   gpu-lite  speech model on the GPU, diarizer on the CPU (~1.5 GB)   p95 ~2.3 s
+#   cpu       both on the CPU (no GPU)  - needs a fast multi-core CPU to keep up
+profile = "auto"
 # Switching caption language loads the new model in the background (a few seconds; the current
 # language keeps captioning meanwhile). Loaded models stay in memory, so switching back is instant.
 keep_language_models = true     # true: models of languages used before stay loaded (switch back instantly)
@@ -41,6 +46,9 @@ tail_pad_ms = 480               # silence fed after speech ends so the last word
 max_utterance_s = 25            # force a reset of very long utterances to keep memory bounded
 provider = "cuda"               # "cuda" or "cpu" (cpu uses the int8 model)
 num_threads = 2
+engine = "auto"                 # auto = lcf's own ONNX Runtime runner for the NeMo model (allocates GPU
+                                # memory exactly: 1.45 GB instead of 2.28 GB, and shares one runtime with
+                                # the diarizer), sherpa-onnx for the other languages | "ort" | "sherpa"
 
 [diar]
 enabled = true
@@ -54,8 +62,8 @@ spkcache_update_period = 144
 max_speakers = 4
 num_threads = 2                 # CPU threads for the diarizer (CPU mode / host-side ops)
 speech_threshold = 0.5          # per-speaker probability that counts as "talking"
-process = "auto"                # auto = own worker process when provider is cuda (two ONNX Runtime
-                                # CUDA builds - sherpa's and onnxruntime-gpu - crash in one process)
+process = "auto"                # auto = in the engine's process, or its own worker process when sherpa-onnx
+                                # uses CUDA there (two ONNX Runtime CUDA builds crash one process)
 
 [fusion]
 wait_after_word_ms = 300        # wait for diarization to cover a word's end + this much

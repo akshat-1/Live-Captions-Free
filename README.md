@@ -7,7 +7,7 @@
 ![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-informational)
 ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
 [![CI](https://github.com/akshat-1/Live-Captions-Free/actions/workflows/ci.yml/badge.svg)](https://github.com/akshat-1/Live-Captions-Free/actions/workflows/ci.yml)
-![GPU](https://img.shields.io/badge/GPU-NVIDIA%20%E2%89%A5%206%20GB-76b900)
+![GPU](https://img.shields.io/badge/GPU-NVIDIA%2C%202%20GB%20VRAM%20used-76b900)
 ![Offline](https://img.shields.io/badge/cloud-none-success)
 ![Status](https://img.shields.io/badge/status-beta-orange)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow)](LICENSE)
@@ -57,8 +57,8 @@ transcript storage all happen locally; no audio or text ever leaves your machine
 - **7 languages** — English, Deutsch, Español, Français, Русский, 한국어, 中文 + English; switch
   from the bar, the model downloads once.
 - **No hallucinated text** — silence and music produce no captions.
-- **Light on the GPU** — under 3 GB of VRAM, so video playback and calls stay smooth on a 6 GB card;
-  falls back to the CPU automatically when the GPU is busy.
+- **Light on the GPU** — 2.0 GB of VRAM (1.5 GB with the `gpu-lite` profile), so video playback and
+  calls stay smooth; moves models to the CPU automatically when the GPU is busy.
 
 ## Requirements
 
@@ -68,7 +68,7 @@ transcript storage all happen locally; no audio or text ever leaves your machine
 | Per-app capture | PipeWire (`pw-record`, `pw-dump`) | WASAPI process loopback | ScreenCaptureKit (asks for permission once) |
 | Caption bar | distro **PySide6** (best: KDE Plasma Wayland) or pip PySide6 | pip PySide6 (installed by the script) | pip PySide6 (installed by the script) |
 | Global shortcuts | KDE (`lcf-ctl install-shortcuts`) | built in (Ctrl+Alt+…) | — (use the bar's **•••** menu) |
-| GPU | NVIDIA **≥ 6 GB**, CUDA 13 driver (optional) | CPU (NVIDIA GPU possible, untested) | CPU (Apple Silicon or Intel) |
+| GPU | NVIDIA with **~2 GB free** (1.5 GB: `gpu-lite`), CUDA 13 driver (optional) | CPU (NVIDIA GPU possible, untested) | CPU (Apple Silicon or Intel) |
 
 All systems: **Python 3.11 or 3.12**, ~1.1 GB of disk for the CPU models (~2 GB with the GPU
 models). `ffmpeg` is used when installed, otherwise a bundled copy.
@@ -318,15 +318,32 @@ With the default `max_language_models = 2`, loading a third language (Spanish: 3
 recently used one. On a busy machine (e.g. while screen recording) first loads took up to 6 s.
 
 A model takes about 0.1–0.3 GB (other languages) or 1.2 GB (English, GPU memory on the GPU path).
+When English runs on the GPU, the other languages' (small) models run on the CPU.
 For a single run, `lcf-daemon --unload-languages` is the same as `keep_language_models = false`
 (with the start scripts: `./start.sh -- --unload-languages`, `start.bat -DaemonArgs "--unload-languages"`).
 
+### Which model runs where: device profiles
+
+`[runtime] profile` (or `lcf-daemon --profile …`). `auto`, the default, picks the first one that fits
+in the GPU memory that is free when the service starts:
+
+| Profile | Speech model | Speaker model | GPU memory | Speaker-labelled line (p95) |
+|---|---|---|---|---|
+| `gpu` | GPU | GPU | 2.0 GB | 1.48 s |
+| `gpu-lite` | GPU | CPU (4 threads) | 1.5 GB | 2.45 s |
+| `cpu` | CPU | CPU | 0 | needs a fast multi-core CPU |
+
+Measured on the full AMI meeting ES2004a in real time (RTX 3050 Laptop, i5-13420H): speaker accuracy
+99.0 % (`gpu`) and 99.2 % (`gpu-lite`), 0 words from silence and music in both. The speaker model is
+not cheap on a laptop CPU (~0.45 s per 0.48 s of audio), so `gpu-lite` waits longer for it
+(`[fusion] max_wait_ms` 2500) instead of guessing speakers; that is where the later labels come from.
+
 | Section | What it controls |
 |---|---|
-| `[runtime]` | language, keeping / preloading language models, model folder, CUDA library folders, VRAM limit |
+| `[runtime]` | device profile, language, keeping / preloading language models, model folder, CUDA library folders, VRAM limit |
 | `[audio]` | buffering and clock-drift correction |
 | `[vad]` | voice detection thresholds, pre-roll, hangover |
-| `[asr]` | speech model device, chunk size, threads |
+| `[asr]` | speech model device, runner (`engine`), chunk size, threads |
 | `[diar]` | speaker model device and streaming profile |
 | `[fusion]` | how long to wait for speaker evidence, anti-flicker, line breaks |
 | `[server]` | daemon port, allowed browser origins, session database |
@@ -354,9 +371,9 @@ Measured on an RTX 3050 Laptop (6 GB) unless noted; how each number is produced 
 |---|---|---|
 | "Speaking…" marker after speech starts (p95) | 0.46 s | ≤ 0.5 s |
 | First live words after a turn starts | median 0.95 s, p95 1.58 s | — |
-| Speaker-labelled caption after a word ends (p95) | 1.47 s GPU · 1.64 s CPU (16-core Xeon) | ≤ 1.8 s |
+| Speaker-labelled caption after a word ends (p95) | 1.48 s GPU · 2.45 s `gpu-lite` · 1.64 s CPU (16-core Xeon) | ≤ 1.8 s |
 | Engine lag during a 20-minute live session (p95) | 105 ms | < 300 ms |
-| Peak GPU memory (speech + speaker models) | 2.9 GB | ≤ 4.2 GB |
+| Peak GPU memory (speech + speaker models) | **2.0 GB** (1.5 GB `gpu-lite`; 2.9 GB before 2026-12-05) | ≤ 4.2 GB |
 | Switching to another feed | 0.04 s | < 1 s |
 
 **Accuracy**

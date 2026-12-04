@@ -103,9 +103,61 @@ def rss_mb(pid: int | None = None) -> float:
     return platform.rss_mb(pid)
 
 
-# Measured GPU memory per model (docs/results.md, 2026-12-01), with a little headroom.
-ASR_GPU_MB = 2500
-DIAR_GPU_MB = 700
+# Measured GPU memory per model (docs/results.md, reports/profile.json), with a little headroom.
+ASR_GPU_MB = 2500               # speech model through sherpa-onnx (2,278 MB measured)
+ASR_GPU_MB_ORT = 1700           # ... through lcf's ONNX Runtime runner (1,454-1,486 MB measured)
+DIAR_GPU_MB = 700               # diarizer (632 MB alone; +560 MB next to the ORT speech model)
+
+# Device profiles ([runtime] profile). "auto" picks the first that fits in the free GPU memory.
+PROFILES = {
+    "gpu":      {"asr": "cuda", "diar": "cuda"},   # fastest speaker labels; ~2.0 GB GPU memory
+    "gpu-lite": {"asr": "cuda", "diar": "cpu"},    # ~1.5 GB GPU memory; speaker labels ~0.7 s later
+    "cpu":      {"asr": "cpu", "diar": "cpu"},     # no GPU; needs a fast multi-core CPU
+}
+# The diarizer on the CPU takes ~0.4 s per 0.48 s step on a 4-performance-core laptop CPU: with the
+# GPU profile's 1.5 s wait, 62 % of words were committed with a guessed speaker (accuracy 94.4 %).
+# Waiting up to 2.5 s keeps the accuracy (99.7 %, 2 % guessed; 5-min AMI run, 2026-12-05).
+CPU_DIAR_THREADS = 4
+CPU_DIAR_MAX_WAIT_MS = 2500
+
+
+def asr_gpu_mb(settings: Settings) -> int:
+    from lcf.asr.sherpa_transducer import engine_for
+    try:
+        return ASR_GPU_MB_ORT if engine_for(settings, "cuda") == "ort" else ASR_GPU_MB
+    except Exception:
+        return ASR_GPU_MB
+
+
+def _diar_on_cpu(s: Settings) -> None:
+    s.diar.provider = "cpu"
+    s.diar.num_threads = max(s.diar.num_threads, CPU_DIAR_THREADS)
+    s.fusion.max_wait_ms = max(s.fusion.max_wait_ms, CPU_DIAR_MAX_WAIT_MS)
+
+
+def apply_profile(settings: Settings, notices: list[str]) -> Settings:
+    """Place each model on a device ([runtime] profile), then make sure it fits the free GPU memory."""
+    prof = getattr(settings.runtime, "profile", "auto") or "auto"
+    if prof != "auto":
+        if prof not in PROFILES:
+            raise ValueError(f"unknown profile {prof!r}; use auto, {', '.join(PROFILES)}")
+        s = settings.model_copy(deep=True)
+        s.asr.provider = PROFILES[prof]["asr"]
+        if s.asr.provider == "cpu":
+            s.asr.num_threads = max(s.asr.num_threads, 4)
+        if PROFILES[prof]["diar"] == "cpu":
+            _diar_on_cpu(s)
+        else:
+            s.diar.provider = "cuda"
+        settings = s
+    elif settings.diar.provider == "cpu" and settings.asr.provider == "cuda":
+        settings = settings.model_copy(deep=True)
+        _diar_on_cpu(settings)
+    out = fit_to_gpu(settings, notices)
+    log.info("profile %s: speech model on %s, diarizer on %s%s", prof, out.asr.provider,
+             out.diar.provider if out.diar.enabled else "-",
+             f" (fusion waits up to {out.fusion.max_wait_ms} ms)" if out.diar.provider == "cpu" else "")
+    return out
 
 
 def gpu_free_mb() -> tuple[float, list[str]] | None:
@@ -137,20 +189,21 @@ def fit_to_gpu(settings: Settings, notices: list[str]) -> Settings:
     if info is None:
         return settings
     free, users = info
-    need = ASR_GPU_MB * want_asr + DIAR_GPU_MB * want_diar
+    asr_mb = asr_gpu_mb(settings)
+    need = asr_mb * want_asr + DIAR_GPU_MB * want_diar
     if free >= need:
         return settings
     s = settings.model_copy(deep=True)
     moved = []
-    if want_asr and free < ASR_GPU_MB:
+    if want_asr and free < asr_mb:
         s.asr.provider = "cpu"
         s.asr.num_threads = max(s.asr.num_threads, 4)
         moved.append("speech model")
         free_left = free
     else:
-        free_left = free - ASR_GPU_MB * want_asr
+        free_left = free - asr_mb * want_asr
     if want_diar and free_left < DIAR_GPU_MB:
-        s.diar.provider = "cpu"
+        _diar_on_cpu(s)
         moved.append("diarizer")
     who = f" Using the GPU: {', '.join(users)}." if users else ""
     lag = " Captions may lag behind on the CPU." if "speech model" in moved else ""
@@ -193,7 +246,7 @@ class Engine:
         self.notices: list[str] = []         # device fallbacks etc., shown to the user by the CLI
         cuda_libs.preload(settings.runtime.cuda_lib_dirs)
         if asr is None:
-            settings = self.s = fit_to_gpu(settings, self.notices)
+            settings = self.s = apply_profile(settings, self.notices)
             asr = self._build_asr(settings)
         self.asr = asr
         # caption languages: loaded models stay in memory (switching back is instant); new ones load
@@ -211,7 +264,10 @@ class Engine:
                                             v.hangover_ms, v.min_speech_ms)
         if diar_factory is None and settings.diar.enabled:
             mode = settings.diar.process
-            if mode == "separate" or (mode == "auto" and settings.diar.provider == "cuda"):
+            # a worker process only when sherpa-onnx owns CUDA here (two ONNX Runtime CUDA builds crash
+            # one process); with lcf's own speech runner both models share one runtime and CUDA context
+            if mode == "separate" or (mode == "auto" and settings.diar.provider == "cuda"
+                                      and cuda_libs.cuda_owner() == "sherpa"):
                 diar_factory = lambda: self._build_gpu_diar(settings)  # noqa: E731
             else:
                 from lcf.diar.sortformer import build_from_settings as build_diar

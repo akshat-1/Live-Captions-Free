@@ -159,12 +159,52 @@ class SherpaTransducerASR:
         return SherpaSession(self, t_start, hw)
 
 
-def build_from_settings(settings) -> SherpaTransducerASR:
+def engine_for(settings, provider: str | None = None) -> str:
+    """"ort" (lcf/asr/nemo_ort.py) or "sherpa" for the current language and device. auto = ort for
+    NeMo streaming models on the GPU (exact GPU memory); sherpa-onnx everywhere else (the CPU path
+    is unchanged: same INT8 model, same runtime as the published WER)."""
+    want = getattr(settings.asr, "engine", "auto")
+    provider = provider or settings.asr.provider
+    nemo = settings.asr_model_entry().get("model_type", "") == "nemo_transducer"
+    if want == "sherpa" or not nemo or (want == "auto" and provider != "cuda"):
+        return "sherpa"
+    try:
+        import kaldi_native_fbank  # noqa: F401
+        import onnxruntime as ort
+        cuda_ok = "CUDAExecutionProvider" in ort.get_available_providers()
+    except ImportError:
+        if want == "ort":
+            raise
+        return "sherpa"
+    if want == "auto" and not cuda_ok:
+        return "sherpa"
+    return "ort"
+
+
+def build_from_settings(settings):
+    from lcf import cuda_libs
     entry = settings.asr_model_entry()
     prov = settings.asr.provider
+    engine = engine_for(settings, prov)
+    if prov == "cuda" and not cuda_libs.claim_cuda(engine):
+        # the other ONNX Runtime build already uses CUDA in this process (two crash it): e.g. the
+        # English model on the GPU and now a sherpa-only language. Small models run fine on the CPU.
+        log.info("speech model on the CPU: CUDA is used by %s in this process", cuda_libs.cuda_owner())
+        prov = "cpu"
+        engine = engine_for(settings, prov)
     sub = entry["dirs"].get(prov)
     if sub is None:
         raise KeyError(f"model for language {settings.runtime.language!r} has no {prov!r} variant")
+    if engine == "ort":
+        from lcf.asr.nemo_ort import NemoStreamingORT
+        return NemoStreamingORT(
+            model_dir=settings.runtime.models_path / sub,
+            file_suffix=entry.get("file_suffix", {}).get(prov, ".onnx"),
+            provider=prov, num_threads=settings.asr.num_threads,
+            chunk_s=settings.asr.chunk_ms / 1000, tail_pad_s=settings.asr.tail_pad_ms / 1000,
+            name=entry.get("display_name", "asr"), languages=entry.get("languages"),
+            decoding=decoding_for(settings), hotwords_score=settings.asr.hotwords_score,
+        )
     return SherpaTransducerASR(
         model_dir=settings.runtime.models_path / sub,
         file_suffix=entry.get("file_suffix", {}).get(prov, ".onnx"),

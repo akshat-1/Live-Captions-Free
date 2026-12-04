@@ -5,9 +5,9 @@ so the numbers can be compared with other systems.
   python -m lcf.bench.wer total shard*.json
 
 The model is fed exactly as in live use: streaming, 160 ms chunks, greedy decoding, CPU INT8 model
-(set --provider cuda for the FP16 GPU model). Each utterance is decoded on its own (no VAD, no
-speaker model). Text is normalised with Whisper's English normaliser when the package
-`whisper-normalizer` is installed (the convention most published WERs use), else lower case
+(set --provider cuda for the FP16 GPU model; --engine / --decoding to compare runners). Each
+utterance is decoded on its own (no VAD, no speaker model). Text is normalised with Whisper's
+English normaliser when the package `whisper-normalizer` is installed (the convention most published WERs use), else lower case
 without punctuation.
 """
 from __future__ import annotations
@@ -58,9 +58,13 @@ def utterances(root: Path) -> list[tuple[str, Path, str]]:
 def run(a) -> None:
     import soundfile as sf
 
+    from lcf import cuda_libs
     from lcf.asr.sherpa_transducer import build_from_settings
     from lcf.config import load_settings
-    s = load_settings(asr={"provider": a.provider, "num_threads": a.threads, "decoding": "greedy_search"})
+    s = load_settings(asr={"provider": a.provider, "num_threads": a.threads, "decoding": a.decoding,
+                           "engine": a.engine}, vocabulary={"enabled": False})
+    if a.provider == "cuda":
+        cuda_libs.preload(s.runtime.cuda_lib_dirs)
     asr = build_from_settings(s)
     norm_name, norm = normalizer()
     i, n = (int(x) for x in a.shard.split("/"))
@@ -86,6 +90,7 @@ def run(a) -> None:
         words += len(r)
         lines.append({"id": uid, "ref": ref, "hyp": hyp, "errors": e, "words": len(r)})
     res = {"set": Path(a.root).name, "shard": a.shard, "model": asr.name, "provider": a.provider,
+           "engine": type(asr).__name__, "decoding": a.decoding,
            "normalizer": norm_name, "utterances": len(utts), "ref_words": words, "errors": errs,
            "audio_s": round(audio_s, 1), "decode_s": round(dec_s, 1), "threads": a.threads}
     print(json.dumps(res))
@@ -124,6 +129,9 @@ def main(argv: list[str] | None = None) -> None:
     r.add_argument("--shard", default="0/1", help="i/n: every n-th utterance starting at i")
     r.add_argument("--provider", default="cpu", choices=["cpu", "cuda"])
     r.add_argument("--threads", type=int, default=4)
+    r.add_argument("--engine", default="auto", choices=["auto", "sherpa", "ort"],
+                   help="speech model runner: sherpa-onnx or lcf's own ONNX Runtime one (lcf/asr/nemo_ort.py)")
+    r.add_argument("--decoding", default="greedy_search", choices=["greedy_search", "modified_beam_search"])
     r.add_argument("--limit", type=int, default=0, help="only the first N utterances of the shard")
     r.add_argument("--out", required=True)
     t = sub.add_parser("total")

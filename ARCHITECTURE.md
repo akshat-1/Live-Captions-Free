@@ -21,7 +21,8 @@ extension). Measurements: [`docs/results.md`](docs/results.md).
  ScreenCaptureKit     (macOS)     ├──PCM──▶      │                         │
  ffmpeg (files, URLs)             │  16kHz  ASR thread:                diarizer thread:
  browser extension (WebSocket)    ┘         Silero VAD gate            all audio → Sortformer
-                                            → Nemotron streaming       (own worker process on GPU)
+                                            → Nemotron streaming       (same process; worker process
+                                                                       only if sherpa owns CUDA)
                                                  │ words + times           │ who-spoke-when frames
                                                  └──────────┬──────────────┘
                                                     fusion: word ↔ speaker, anti-flicker,
@@ -59,7 +60,7 @@ No model was trained or fine-tuned for this project.
 | Per-app capture on three OSes | `lcf/sources/` | PipeWire node discovery and recording; Windows WASAPI *process loopback* through raw COM (activation struct layouts, async activation, format fallback); macOS ScreenCaptureKit audio-only stream; all normalised to one 16 kHz mono float stream with a streaming resampler. Feeds re-attach when the app restarts. |
 | Clock and buffering | `lcf/clock.py`, `lcf/ringbuf.py` | Every block gets a monotonic timestamp; drift between the device clock and the system clock is detected and corrected so ASR words and speaker frames line up. |
 | Streaming Sortformer driver | `lcf/diar/sortformer.py` | The ONNX export is a single step; the streaming state (FIFO, speaker cache, cache compression) is re-implemented in NumPy following NeMo's algorithm, with incremental feature extraction. |
-| Worker-process pipeline | `lcf/diar/worker.py`, `lcf/engine.py` | Two ONNX Runtime CUDA builds crash in one process, so the diarizer runs in a worker process behind the same interface. ASR and diarization run *in parallel* threads on the same audio, so captions don't wait for the speaker model. |
+| GPU speech runner + placement | `lcf/asr/nemo_ort.py`, `lcf/engine.py`, `lcf/diar/worker.py` | A port of sherpa-onnx's NeMo streaming decoding (features, windows, greedy / beam search with hotwords) on our own ONNX Runtime session, so GPU weights are allocated exactly (1.45 GB instead of 2.28 GB) and the diarizer shares the runtime and CUDA context. Device profiles (`gpu`, `gpu-lite`, `cpu`) chosen from free GPU memory. Two ONNX Runtime CUDA builds crash one process, so only one may own CUDA; the diarizer falls back to a worker process when sherpa does. ASR and diarization run *in parallel* threads on the same audio. |
 | FP16 model conversion | `lcf/tools/fp16.py` | The GPU needs FP16 (INT8 falls back to CPU on CUDA); converts the 2.4 GB FP32 export with fixes for graphs over 2 GB. |
 | Fusion | `lcf/fusion/` | Gives each word the speaker who talked most during it; waits up to 1.5 s for speaker evidence; anti-flicker rule (a mid-sentence switch must hold 400 ms); publishes fast *tentative* text, then *commits*, then rare *relabels*. |
 | Speaker identity | `lcf/speakers/` | Click-to-name, voice fingerprints from *clean* (single-speaker) speech only, conservative matching (threshold + margin), drift detection when the diarizer reuses a label for another person, guarded profile updates. Measured: 0 wrong names, 0 strangers named. |

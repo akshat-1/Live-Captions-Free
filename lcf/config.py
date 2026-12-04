@@ -18,6 +18,7 @@ class RuntimeCfg(BaseModel):
     models_dir: str = ""                  # "" = the system's cache folder (lcf.platform.models_dir)
     cuda_lib_dirs: list[str] = Field(default_factory=list)
     vram_limit_mb: int = 4200
+    profile: str = "auto"                 # auto | gpu | gpu-lite | cpu (which model runs where)
     keep_language_models: bool = True     # keep models of languages used before (instant switch back)
     max_language_models: int = 2          # ...at most this many loaded at once (the one in use included)
     preload_languages: list[str] = Field(default_factory=list)  # loaded at start, always kept
@@ -55,6 +56,9 @@ class AsrCfg(BaseModel):
     max_utterance_s: float = 25
     provider: str = "cuda"
     num_threads: int = 2
+    # auto = lcf's own ONNX Runtime runner for NeMo streaming models (exact GPU memory, can share one
+    # runtime with the diarizer), sherpa-onnx for the others | ort | sherpa
+    engine: str = "auto"
     # greedy_search | modified_beam_search | auto (= beam search when custom vocabulary is on)
     decoding: str = "auto"
     hotwords_score: float = 2.0          # how strongly custom words are preferred

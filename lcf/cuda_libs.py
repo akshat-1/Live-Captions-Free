@@ -57,3 +57,22 @@ def preload(dirs: list[str]) -> list[str]:
                 log.debug("could not preload %s: %s", found[stem], e)
     _loaded = True
     return loaded
+
+
+# Two ONNX Runtime builds live in this program: sherpa-onnx bundles its own, and the diarizer /
+# lcf's NeMo runner use the `onnxruntime-gpu` wheel. Both are fine on the CPU in one process, but
+# two CUDA providers crash it (measured 2026-12-01). The first runtime to use CUDA owns it; the
+# other one must use the CPU (or a worker process) in this process.
+_cuda_owner: str | None = None
+
+
+def claim_cuda(runtime: str) -> bool:
+    """runtime: "ort" (onnxruntime wheel) or "sherpa". True if it may use CUDA in this process."""
+    global _cuda_owner
+    if _cuda_owner is None:
+        _cuda_owner = runtime
+    return _cuda_owner == runtime
+
+
+def cuda_owner() -> str | None:
+    return _cuda_owner

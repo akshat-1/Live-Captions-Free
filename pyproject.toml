@@ -9,9 +9,11 @@ dependencies = [
     # GPU build of sherpa-onnx (Nemotron streaming ASR). Install with:
     #   uv pip install "sherpa-onnx==2.0.3+cuda13.cudnn9.onnxruntime1.28.2" -f https://k2-fsa.github.io/sherpa/onnx/cuda.html
     "sherpa-onnx>=2.0.3",
-    # Sortformer diarizer + Silero VAD. The GPU build also runs on CPU; macOS has no CUDA.
+    # Sortformer diarizer + Silero VAD, and the speech model on the GPU (lcf/asr/nemo_ort.py).
+    # The GPU build also runs on CPU; macOS has no CUDA.
     "onnxruntime-gpu>=1.32; sys_platform != 'darwin'",
     "onnxruntime>=1.20; sys_platform == 'darwin'",
+    "kaldi-native-fbank>=1.20",    # speech features for lcf/asr/nemo_ort.py (same library as sherpa-onnx)
     "pydantic>=2.7",
     "rich>=13",
     "soundfile>=0.12",
