@@ -305,7 +305,7 @@ class Engine:
                 diar_factory = lambda: self._build_gpu_diar(settings)  # noqa: E731
             else:
                 from lcf.diar.sortformer import build_from_settings as build_diar
-                diar_factory = lambda: build_diar(settings)  # noqa: E731
+                diar_factory = lambda: build_diar(settings, ac=self._power)  # noqa: E731
 
         # G2b (diarizer on the CPU): pause gating, core pinning, adaptive wait - each its own switch
         self.on_notice: Callable[[str], None] | None = None    # short messages for the user (daemon)
@@ -317,8 +317,16 @@ class Engine:
         self.max_backlog = int(float(getattr(settings.diar, "max_backlog_s", 10.0)) * SR)
         self._cpus_at_start = sorted(cpu_topology.get_affinity() or [])   # to undo pinning later
         self._pin_gen = 0                     # bumped when the diarizer thread must re-pin itself
-        self.pins = cpu_topology.plan(diar_cpu and settings.diar.process != "separate",
-                                      settings.diar.pin_cores, settings.engine.pin_other_threads)
+        # pinning + spinning follow the power source (G2b round 2): full speed only when plugged in
+        from lcf import power
+        self._power = power.on_ac()
+        self._diar_cpu_inproc = diar_cpu and settings.diar.process != "separate"
+        self.power_auto = self._diar_cpu_inproc and "auto" in (str(settings.diar.pin_cores),
+                                                               str(settings.diar.allow_spinning))
+        self.power_events: list[tuple[float, bool | None]] = []   # (session time, on mains) changes
+        self._power_checked = 0.0
+        self.pins = cpu_topology.plan(self._diar_cpu_inproc, settings.diar.pin_cores,
+                                      settings.engine.pin_other_threads, ac=self._power)
         if self.pins["diar"] or self.pins["other"]:
             log.info("thread pinning: diarizer %s, speech/speaker threads %s (%s)",
                      self.pins["diar"] or "-", self.pins["other"] or "-", self.pins["why"])
@@ -1016,6 +1024,7 @@ class Engine:
                     d.install(b)
                 self.s.diar.provider = "cuda"           # diarizers made later (new feeds) too
                 self.s.runtime.profile = "gpu"
+                self.power_auto = False                 # pinning / spinning are CPU matters
                 self.pins = {**self.pins, "diar": None}
                 self._pin_gen += 1
                 self._notice("Speaker labels now run on the GPU (this session; start with --profile gpu "
@@ -1025,6 +1034,43 @@ class Engine:
                 self._notice(f"Could not move speaker labels to the GPU: {_short(e)}")
         threading.Thread(target=work, name="diar-move", daemon=True).start()
         return {"device": "gpu", "changed": True}
+
+    def _check_power(self) -> None:
+        """Every 2 s: plugged in / unplugged -> re-pin and rebuild the CPU diarizer's session with
+        or without spinning, swapped in between two steps (who is who carries over)."""
+        if not self.power_auto or time.monotonic() - self._power_checked < 2.0:
+            return
+        self._power_checked = time.monotonic()
+        from lcf import power
+        ac = power.on_ac()
+        if ac == self._power:
+            return
+        self._power = ac
+        self.power_events.append((round(self.clock.seconds(), 2), ac))
+        pins = cpu_topology.plan(self._diar_cpu_inproc, self.s.diar.pin_cores,
+                                 self.s.engine.pin_other_threads, ac=ac)
+        from lcf.diar.sortformer import spinning
+
+        def work():
+            try:
+                spin = spinning(self.s.diar, ac)
+                n = 0
+                with cpu_topology.thread_affinity(pins["diar"] or self._cpus_at_start):
+                    for d in self._diarizers():
+                        if hasattr(d, "new_session") and getattr(d, "provider_in_use", "") == "CPUExecutionProvider":
+                            d.install(d.new_session("cpu", allow_spinning=spin))
+                            n += 1
+                if n == 0:
+                    return
+                self.pins = {**self.pins, "diar": pins["diar"]}
+                self._pin_gen += 1
+                log.info("power: %s -> diarizer %s, spinning %s (%d session%s rebuilt)",
+                         "mains" if ac is not False else "battery",
+                         f"pinned to {pins['diar']}" if pins["diar"] else "not pinned",
+                         "on" if spin else "off", n, "" if n == 1 else "s")
+            except Exception:
+                log.exception("switching the diarizer for the power source failed")
+        threading.Thread(target=work, name="diar-power", daemon=True).start()
 
     def _behind_warning(self, st: StreamState, now: float) -> None:
         st.pacing["warnings"].append(round(now, 2))
@@ -1132,6 +1178,7 @@ class Engine:
                     self.fusion.tick(sid, st.timeline.time_of(st.asr_cursor))
                 if time.monotonic() - last_status >= 1.0:
                     last_status = time.monotonic()
+                    self._check_power()
                     for sid, st in items:
                         self._pace(sid, st)
                     for _, st in items:

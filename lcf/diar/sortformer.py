@@ -378,7 +378,7 @@ class StreamingSortformer:
         return frame.astype(np.int64), disabled
 
 
-def build_from_settings(settings) -> StreamingSortformer:
+def build_from_settings(settings, ac: bool | None = None) -> StreamingSortformer:
     d = settings.diar
     path = settings.runtime.models_path / settings.models["diar"]["sortformer"]["file"]
     if not path.exists():
@@ -387,14 +387,17 @@ def build_from_settings(settings) -> StreamingSortformer:
                                right_context=d.right_context, fifo_len=d.fifo_len,
                                spkcache_len=d.spkcache_len,
                                spkcache_update_period=d.spkcache_update_period,
-                               num_threads=d.num_threads, allow_spinning=spinning(d))
+                               num_threads=d.num_threads, allow_spinning=spinning(d, ac))
 
 
-def spinning(d) -> bool | None:
-    """[diar] allow_spinning -> session option (auto: off on the CPU, the runtime's default on a GPU)."""
+def spinning(d, ac: bool | None = None) -> bool | None:
+    """[diar] allow_spinning -> session option. auto: on the CPU, spinning when on mains power (or
+    unknown) and off on battery (`ac` False; G2b round 2); a GPU keeps the runtime's default."""
     v = str(getattr(d, "allow_spinning", "auto")).lower()
     if v in ("on", "true", "1"):
         return True
     if v in ("off", "false", "0"):
         return False
-    return False if d.provider == "cpu" else None
+    if d.provider != "cpu":
+        return None
+    return ac is not False
