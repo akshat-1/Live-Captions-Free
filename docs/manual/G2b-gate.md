@@ -123,6 +123,21 @@ New rule: above `max_wait` in at least 20 of the last 25 samples (fewer samples 
 feed count as not above), **unless clearly recovering** (least-squares slope over those samples
 < −50 ms/s); or at any skip-ahead. Brief slips under 20 s still never warn.
 
+## Amendment 3 (2026-12-05, before any measured round-2 run)
+
+Found with an enrolment attempt and a 90 s smoke run (deleted, not a measurement):
+1. **Enrolment:** in the first 600 s of ES2004b no diarizer label has FEE016 or MEO015 as its
+   majority speaker, so only MEE014 got enrolled. The voice store is now enrolled from the **whole**
+   ES2004b (39 min). Result (`reports/g2b/voices-r2.json`): MEO015 and FEE016 enrolled with voices;
+   MEE014 named but without a voice (its label had no clean solo speech), so it cannot be
+   recognised; FEE013 left out (stranger). The name checks are unchanged.
+2. **Safeguard reads one diarizer step (0.48 s) at a time, not 1 s:** with 1 s reads at 2× slower
+   than real time the backlog overshot to 13.4 s (> limit + 2 s) between two skip checks.
+3. **While behind, fusion's last-resort guess comes at `max_backlog_s` + 5 s** (was + 2 s), so a
+   skip-ahead always arrives first; the smoke run guessed 18 % of words at + 2 s.
+4. **Caption WER** uses only the part of the reference the run heard (only matters for a
+   shortened run).
+
 ---
 
 # Round 1 (2026-12-05, superseded for the battery and AC rules above; kept as written)
