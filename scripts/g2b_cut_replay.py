@@ -136,7 +136,7 @@ def table() -> None:
     (OUT / "cut-replay.json").write_text(json.dumps(rows, indent=1))
     cols = ["pattern", "candidate", "cuts", "skipped_s", "accuracy_labelled", "accuracy_labelled_blocks",
             "accuracy_labelled_own_map", "accuracy_after_last_cut",
-            "unknown_pct", "guessed_pct", "wrong_names", "strangers_named", "unverified", "labels_shown"]
+            "unknown_pct", "guessed_pct", "wrong_names", "strangers_named", "unverified", "labels_shown", "note"]
     L = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
     for r in rows:
         L.append("| " + " | ".join(str(r.get(c)) for c in cols) + " |")
