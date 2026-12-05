@@ -186,6 +186,49 @@ exist). `batt-plugin` also: backlog < 2.5 s within 60 s of plug-in.
 any wrong name, stranger named, lost block or guessed-speaker failure (and, as before, on accuracy
 or pause-clip failures). The AC runs start only after all three battery runs pass.
 
+## Amendment 5 (2026-12-05, after `batt-plugin` stopped the protocol; before any code change)
+
+`batt-plugin` stopped on labelled-word accuracy 94.64 % (< 97 %). After the plug-in the diarizer used
+one label for both MEO015 and MEE014 (61 / 51 words after the last skip-ahead); accuracy was 100 %
+before 150 s and 720–790 s, 96 % on battery, 90 % after 790 s. The run also showed a name the
+epoch-majority check missed: `SPEAKER_04` was named MEO015 at 996.8 s and every single-speaker word
+it carried afterwards was MEE014's (7 words). The charger was also in for the first 153 s, so the run
+was not a clean battery start. All three reports are kept.
+
+**Names are judged word by word.** For each name shown on a label, the words shown under it are
+that label's words from the moment the name appears until it is withdrawn or replaced (words with
+one reference speaker only; `SPEAKER_??` excluded). A shown name is **wrong** if another person has
+≥ 3 words under it, or the named person is not the majority of them. A **stranger** is named if
+FEE013 has ≥ 3 words under any name. Names with no single-speaker word under them are listed and
+counted as "unverified" (not wrong). Earlier reports are re-scored with this rule.
+
+**Names while shown (code).** On a stream that has skipped ahead at least once, every new fingerprint
+of a named label (automatic names) is checked against the named voice at the full bar
+(`early_threshold`, `margin` ahead of the runner-up). At the first miss the name is withdrawn from
+the following lines and the label goes back to the recovery rule of amendment 4.
+
+**Cut-replay experiment (before more battery runs).** ES2004a replayed at full speed on the CPU
+diarizer with skip-aheads forced at fixed audio positions; the identifier is told the diarizer has
+recovered 60 s of audio after the last cut (the replay has no wall clock). Cut patterns: the three
+round-2 battery runs' own cut times (`batt-turbo-off`, `batt-turbo-on`, `batt-plugin`). Candidates:
+
+| candidate | change |
+|---|---|
+| `as-is` | 1 s kept after a cut (current) |
+| `keep5` | 5 s kept after a cut (cut end moved back 4 s) |
+| `reset` | the diarizer's state (speaker cache, FIFO) cleared when it recovers; treated as a cut for names |
+| `backlog20` | `max_backlog_s` = 20: a synthetic pattern from the measured battery speed (0.78×), cuts about every 86 s skipping 19 s, instead of about every 41 s skipping 9 s (a 10 s pattern of the same speed is run as its baseline) |
+
+Reported per run: labelled-word accuracy (global label mapping, as the gate), accuracy after the last
+cut, unknown %, wrong names / strangers / unverified names (word-by-word rule). First `as-is` on the
+`batt-plugin` pattern must reproduce the mixed label (labelled accuracy < 97 %); if it does not, that
+is reported and the experiment says nothing about the fix. A candidate is accepted only if on **every**
+pattern: labelled accuracy ≥ 97 %, 0 wrong names, 0 strangers named. Among accepted candidates the
+one with the lowest unknown % wins. If none is accepted: stop and report the table.
+
+Then the three battery runs are repeated with the chosen candidate (charger out at the start of
+`batt-plugin`), with the same gate and stop rule; then the AC runs as planned.
+
 ---
 
 # Round 1 (2026-12-05, superseded for the battery and AC rules above; kept as written)
