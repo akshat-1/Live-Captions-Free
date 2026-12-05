@@ -289,12 +289,17 @@ class Daemon:
             from lcf.sinks.sqlite import connect
             db = connect(self.s.server.sessions_db)
             sid = self.sqlite.session_id
+            from lcf.sinks.sqlite import name_history
             names = {(st, lab): n for st, lab, n in db.execute(
                 "SELECT stream_id, label, name FROM speaker_names WHERE session_id = ?", (sid,))}
+            hist = name_history(db, sid)                # names by line start, if they have times
             rows = db.execute("SELECT seg_id, stream_id, speaker, t0, t1, text FROM segments WHERE session_id = ? "
                               "ORDER BY t0 DESC LIMIT ?", (sid, int(req.get("limit", 2000)))).fetchall()
             db.close()
-            return [{"seg_id": a, "stream_id": b, "speaker": c, "name": names.get((b, c)), "t0": d, "t1": e,
+
+            def name(b, c, d):
+                return names.get((b, c)) if hist is None else hist.name(b, c, d)
+            return [{"seg_id": a, "stream_id": b, "speaker": c, "name": name(b, c, d), "t0": d, "t1": e,
                      "text": f} for a, b, c, d, e, f in reversed(rows)]
         if op == "export":            # {"format": "md|srt|vtt", "session": "current|last|<id>"}
             from lcf.export import export

@@ -282,7 +282,9 @@ def g2b_info(eng, st) -> dict:
                diar_dropped_blocks=getattr(st, "diar_dropped", 0) // 320,
                power_events=list(getattr(eng, "power_events", [])),
                diar_switches=list(getattr(st.diar, "switches", [])),
-               withdrawals=getattr(eng.speakers, "n_withdrawals", 0) if eng.speakers is not None else None)
+               withdrawals=getattr(eng.speakers, "n_withdrawals", 0) if eng.speakers is not None else None,
+               recoveries=list(getattr(st, "recoveries", [])),
+               degraded_at_end=getattr(st, "last_jump", None) is not None and not getattr(st, "recovered", False))
     fs = eng.fusion.streams.get(st.source.stream_id)
     if fs is not None:
         out["words_unknown"] = getattr(fs, "n_unknown", 0)

@@ -428,7 +428,9 @@ def markdown(rep: dict) -> str:
           f"{round((sc['attribution'].get('accuracy_labelled') or float('nan')) * 100, 2)} % |",
           f"| backlog p95 / max / trend | {bl.get('p95_ms')} / {bl.get('max_ms')} ms / {bl.get('slope_ms_per_s')} ms/s |",
           f"| skip-aheads | {len(g.get('jumps', []))} ({g.get('jumped_s')} s); diarizer-caused lost blocks "
-          f"{g.get('diar_dropped_blocks')}; names withdrawn {g.get('withdrawals')} times |",
+          f"{g.get('diar_dropped_blocks')}; names withdrawn {g.get('withdrawals')} times; "
+          f"degraded_diarization ended at {g.get('recoveries')} s (still degraded at the end: "
+          f"{g.get('degraded_at_end')}) |",
           f"| warnings (file s) | {wn.get('warnings')} (first above max_wait at {wn.get('first_above_max_wait_s')} s) |",
           f"| names shown | {len(nm['shown'])}: wrong {nm['wrong_names']}, stranger {nm['strangers_named']}; "
           f"people named {nm['people_named']} |",

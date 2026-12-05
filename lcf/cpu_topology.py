@@ -126,12 +126,14 @@ def thread_affinity(cpus):
 def plan(diar_on_cpu: bool, pin_cores: str, pin_other: str, sys_root: str = "/sys",
          allowed: set[int] | None = None, ac: bool | None = None) -> dict:
     """Decide the CPU sets: {"diar": [...] | None, "other": [...] | None, "why": str}.
-    pin_cores "auto": the diarizer on the CPU and not on battery (`ac` False)."""
-    want_diar = pin_cores == "on" or (pin_cores == "auto" and diar_on_cpu and ac is not False)
+    pin_cores "auto": the diarizer on the CPU, on mains and on battery (G2b round 2, amendment 4:
+    unpinned on battery its threads land on the efficiency cores and it falls far behind). `ac` is
+    kept for the caller's logs; only spinning depends on it."""
+    want_diar = pin_cores == "on" or (pin_cores == "auto" and diar_on_cpu)
     want_other = pin_other == "on"
     out: dict = {"diar": None, "other": None, "why": ""}
     if not (want_diar or want_other):
-        out["why"] = "on battery" if (pin_cores == "auto" and diar_on_cpu and ac is False) else "off"
+        out["why"] = "off"
         return out
     split = perf_and_other_cpus(sys_root, allowed)
     if split is None:

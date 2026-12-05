@@ -10,6 +10,8 @@ import time
 from collections import OrderedDict
 from dataclasses import dataclass
 
+from lcf.names import NameHistory
+
 PALETTE = ["#3b82f6", "#f59e0b", "#a855f7", "#ef4444", "#14b8a6", "#ec4899", "#84cc16", "#f97316"]
 YOU = "#22c55e"
 
@@ -53,7 +55,7 @@ class CaptionModel:
         self.status: dict[str, dict] = {}
         self.last_activity = clock()
         self.connected = False
-        self.names: dict[str, dict[str, str]] = {}      # stream -> {SPEAKER_01: "Alex"}
+        self.names = NameHistory()                      # stream -> {SPEAKER_01: "Alex"} by line start
 
     def on_event(self, ev: dict) -> bool:
         """Apply one event; True if the display may have changed."""
@@ -61,7 +63,7 @@ class CaptionModel:
         now = self.clock()
         if t == "commit":
             self.segs[ev["seg_id"]] = {"speaker": ev["speaker"], "text": ev["text"],
-                                       "stream_id": ev.get("stream_id", "")}
+                                       "stream_id": ev.get("stream_id", ""), "t0": ev.get("t0")}
             self.segs.move_to_end(ev["seg_id"])
             while len(self.segs) > 12:
                 self.segs.popitem(last=False)
@@ -91,14 +93,12 @@ class CaptionModel:
             return True
         if t == "names":
             new = {lab: n["name"] for lab, n in (ev.get("names") or {}).items()}
-            changed = self.names.get(ev.get("stream_id", "")) != new
-            self.names[ev.get("stream_id", "")] = new
-            return changed
+            return self.names.apply(ev.get("stream_id", ""), new, ev.get("valid_from"))
         if t == "feeds":
             self.feeds = ev.get("feeds", [])
             live = {f["stream_id"] for f in self.feeds}
             for d in (self.tent, self.speaking, self.names):
-                for k in [k for k in d if k not in live]:
+                for k in [k for k in d.keys() if k not in live]:
                     d.pop(k)
             return True
         if t == "status":
@@ -121,7 +121,7 @@ class CaptionModel:
         if not stale:
             for seg in list(self.segs.values())[-self.max_lines:]:
                 label = seg["speaker"]
-                shown = self.names.get(seg["stream_id"], {}).get(label, label)
+                shown = self.names.name(seg["stream_id"], label, seg.get("t0")) or label
                 out.append(Row("line", self._clip(seg["text"]), shown, speaker_color(label),
                                seg["stream_id"], label))
         for sid, text in self.tent.items():
@@ -151,7 +151,7 @@ class CaptionModel:
             key = (seg["stream_id"], seg["speaker"])
             if key not in seen and seg["speaker"].startswith("SPEAKER_") and seg["speaker"] != "SPEAKER_??":
                 seen.add(key)
-                out.append((key[0], key[1], self.names.get(key[0], {}).get(key[1], key[1])))
+                out.append((key[0], key[1], self.names.name(key[0], key[1]) or key[1]))
         return out
 
     def chip(self) -> str:

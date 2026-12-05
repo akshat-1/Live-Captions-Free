@@ -15,6 +15,7 @@ from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QTextBrowser,
                                QVBoxLayout, QWidget)
 
+from lcf.names import NameHistory
 from lcf.overlay.layershell import (ANCHOR_BOTTOM, ANCHOR_RIGHT, ANCHOR_TOP, KBD_ON_DEMAND, LAYER_TOP,
                                     LayerShell)
 from lcf.overlay.model import short_speaker, speaker_color
@@ -53,7 +54,7 @@ class TranscriptPanel(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setWindowTitle("Transcript — Live captions")
         self.segs: dict[str, dict] = {}            # seg_id -> {stream, label, text, t0}
-        self.names: dict[str, dict[str, str]] = {}
+        self.names = NameHistory()                     # names by line start (lcf.names)
         self._follow = True
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 14, 12, 14)
@@ -123,9 +124,7 @@ class TranscriptPanel(QWidget):
         """Backfill from the daemon (whole session so far)."""
         for r in rows:
             self.segs.setdefault(r["seg_id"], {"stream": r["stream_id"], "label": r["speaker"],
-                                               "text": r["text"], "t0": r["t0"]})
-            if r.get("name"):
-                self.names.setdefault(r["stream_id"], {})[r["speaker"]] = r["name"]
+                                               "text": r["text"], "t0": r["t0"], "name": r.get("name")})
         self.schedule()
 
     def on_event(self, ev: dict) -> None:
@@ -141,14 +140,16 @@ class TranscriptPanel(QWidget):
                 if sid in self.segs:
                     self.segs[sid]["label"] = ev["new_speaker"]
         elif t == "names":
-            self.names[ev.get("stream_id", "")] = {k: v["name"] for k, v in (ev.get("names") or {}).items()}
+            self.names.apply(ev.get("stream_id", ""), {k: v["name"] for k, v in (ev.get("names") or {}).items()},
+                             ev.get("valid_from"))
         else:
             return
         if self.isVisible():
             self.schedule()
 
-    def _shown(self, stream: str, label: str) -> str:
-        return self.names.get(stream, {}).get(label) or short_speaker(label)
+    def _shown(self, stream: str, label: str, t0: float | None = None, loaded: str | None = None) -> str:
+        found, name = self.names.lookup(stream, label, t0)
+        return (name if found else loaded) or short_speaker(label)
 
     def _scrolled(self, v: int) -> None:
         sb = self.view.verticalScrollBar()
@@ -164,7 +165,8 @@ class TranscriptPanel(QWidget):
         people = {}
         for s in self.segs.values():
             if s["label"].startswith("SPEAKER_") or s["label"] == "You":
-                people[(s["stream"], s["label"])] = self._shown(s["stream"], s["label"])
+                n = self._shown(s["stream"], s["label"], s["t0"], s.get("name"))
+                people[(s["stream"], s["label"], n)] = n
         items = sorted(set(people.values()), key=str.lower)
         have = [self.who.itemText(i) for i in range(1, self.who.count())]
         if have != items:
@@ -186,7 +188,7 @@ class TranscriptPanel(QWidget):
         rx = re.compile(re.escape(q), re.I) if q else None
         parts, shown, prev = [], 0, None
         for s in sorted(self.segs.values(), key=lambda s: s["t0"]):
-            name = self._shown(s["stream"], s["label"])
+            name = self._shown(s["stream"], s["label"], s["t0"], s.get("name"))
             if who and name != who:
                 continue
             if rx and not rx.search(s["text"]) and not rx.search(name):

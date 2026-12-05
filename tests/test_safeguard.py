@@ -4,7 +4,7 @@
   to exactly the audio the diarizer saw;
 * words in skipped spans: SPEAKER_?? (flag `unknown`), never a guess; no guessing while behind;
 * the warning (with the one-click GPU action) fires at a skip-ahead;
-* names are withdrawn after a skip-ahead until a voice matches at full confidence again;
+* names are withdrawn after a skip-ahead and come back only under the recovery rule (amendment 4);
 * the diarizer's ONNX session can be swapped between steps, state carried over;
 * max-speed replays never skip.
 """
@@ -23,6 +23,12 @@ from lcf.speakers.identify import SpeakerIdentifier
 from lcf.speakers.store import ProfileStore
 from tests.test_diar_vad_gate import ASR, IndexDiar, IndexSource, ScheduleVAD
 from tests.test_speakers import FakeEmbedder, World, _names
+
+
+def talk(w, ident, label, person, t0, dur, seg):
+    """Speech in 4 s lines (one commit each), as captions arrive."""
+    for i in range(int(dur // 4)):
+        w.say(ident, label, person, t0 + 4 * i, 4.0, f"{seg}.{i}")
 
 SR = 16000
 
@@ -170,7 +176,7 @@ def test_words_in_a_jump_are_unknown_in_their_own_line():
 def test_no_guess_while_behind_then_unknown_after_the_jump():
     fs, out = fusion()
     fs.on_diar(frames(0, 2))
-    fs.hold_guess_ms = 12000                             # engine: backlog above max_wait
+    fs.set_backlog(4000)                                 # engine: backlog above max_wait -> hold
     fs.on_asr("u1", AsrUpdate(words(2.5, 4), 4, final=True), now=6.0)
     fs.tick(6.0)                                         # 3.5 s past max_wait (1 s): still waiting
     assert fs.n_guessed == 0 and fs.pending
@@ -202,33 +208,40 @@ def named_pair(tmp_path, sub):
     ident.name("s", "SPEAKER_01", "Ann")
     ident.name("s", "SPEAKER_02", "Bob")
     assert _names(w) == {"SPEAKER_01": "Ann", "SPEAKER_02": "Bob"}
-    ident.on_skip_ahead("s")
+    ident.on_skip_ahead("s", 10.0, 15.0)
     ident.flush()
     assert _names(w) == {}                                # withdrawn at once, user names too
+    assert w.events[-1].valid_from == 10.0                # ...from the skipped span on only
     return w, ident
 
 
 def test_after_skip_ahead_a_label_gets_the_name_of_the_voice_it_now_carries(tmp_path):
     w, ident = named_pair(tmp_path, "x")
-    w.say(ident, 0, 2, 20.0, 4.0, "c")                   # label 1 now carries Bob's voice
-    w.say(ident, 1, 9, 30.0, 4.0, "d")                   # label 2 a stranger
+    talk(w, ident, 0, 2, 20.0, 16.0, "c")                  # label 1 now carries Bob's voice
+    talk(w, ident, 1, 9, 40.0, 16.0, "d")                  # label 2 a stranger
+    ident.flush()
+    assert _names(w) == {}                                # degraded: no names at all
+    ident.on_recovered("s")
     ident.flush()
     assert _names(w) == {"SPEAKER_01": "Bob"}             # never Ann; the stranger stays unnamed
     ident.stop()
 
 
-def test_after_skip_ahead_a_user_name_comes_back_on_a_full_confidence_match(tmp_path):
+def test_after_skip_ahead_a_user_name_comes_back_on_the_recovery_rule(tmp_path):
     w, ident = named_pair(tmp_path, "y")
-    w.say(ident, 0, 1, 20.0, 4.0, "c")                   # label 1 is Ann again
+    ident.on_recovered("s")
+    talk(w, ident, 0, 1, 20.0, 16.0, "c")                  # label 1 is Ann again
     ident.flush()
     assert _names(w) == {"SPEAKER_01": "Ann"}
-    assert any(h.get("restored") for h in ident.history)
+    assert w.events[-1].names["SPEAKER_01"].source == "user"
+    assert any(h.get("recovered") for h in ident.history)
     ident.stop()
 
 
-def test_after_skip_ahead_no_name_from_speech_before_the_skip(tmp_path):
+def test_after_skip_ahead_no_name_from_too_little_speech(tmp_path):
     w, ident = named_pair(tmp_path, "z")
-    w.say(ident, 0, 1, 20.0, 1.5, "c")                   # too little speech after the skip
+    ident.on_recovered("s")
+    w.say(ident, 0, 1, 20.0, 8.0, "c")                   # 8 s < 10 s after the skip
     ident.flush()
     assert _names(w) == {}
     ident.stop()
@@ -297,3 +310,22 @@ def test_set_diar_device_moves_every_diarizer(monkeypatch):
         raise AssertionError("expected a refusal")
     except ValueError as e:
         assert "100 MB" in str(e)
+
+
+def test_engine_ends_degraded_diarization_once_the_diarizer_keeps_up(monkeypatch):
+    monkeypatch.setattr(Engine, "RECOVER_NO_JUMP_S", 4.0)    # 60 s / 30 s in the product
+    monkeypatch.setattr(Engine, "RECOVER_LOW_S", 2.0)
+    src = PacedSource(18.0)
+    holder = {}
+    orig = IndexDiar.__init__
+
+    def init(self, delay=0.0):
+        orig(self, delay)
+        holder["d"] = self
+    monkeypatch.setattr(IndexDiar, "__init__", init)
+    threading.Timer(5.0, lambda: setattr(holder["d"], "delay", 0.0)).start()   # plugged in at 5 s
+    eng, st, frames, sink, notices = run_live(total_s=18.0, step_delay=0.6, src=src)
+    fs = eng.fusion.streams[st.source.stream_id]
+    assert st.diar_jumps and st.recoveries and st.recovered and not fs.degraded
+    assert all(r - st.diar_jumps[-1][1] >= 4.0 - 1.5 for r in st.recoveries)
+    assert fs.n_guessed == 0 and st.dropped_samples == 0 and st.diar_dropped == 0

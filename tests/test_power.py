@@ -1,4 +1,5 @@
-"""G2b round 2: pinning + spinning only on mains power; the diarizer session follows the power source."""
+"""G2b round 2: pinning on any power source, spinning only on mains; the diarizer session follows the
+power source (amendment 4: pinned on battery too)."""
 import sys
 import time
 
@@ -32,13 +33,12 @@ def test_on_ac(tmp_path):
     assert power.on_ac(tmp_path / "missing") is None
 
 
-def test_plan_pins_only_on_mains(tmp_path):
+def test_plan_pins_on_mains_and_on_battery(tmp_path):
     root = fake_sys(tmp_path, core="0-7", atom="8-11", siblings=SIB)
-    assert T.plan(True, "auto", "off", root, ALL12, ac=True)["diar"]
-    assert T.plan(True, "auto", "off", root, ALL12, ac=None)["diar"]       # unknown = mains
-    p = T.plan(True, "auto", "off", root, ALL12, ac=False)
-    assert p["diar"] is None and p["why"] == "on battery"
-    assert T.plan(True, "on", "off", root, ALL12, ac=False)["diar"]        # explicit on wins
+    for ac in (True, None, False):
+        assert T.plan(True, "auto", "off", root, ALL12, ac=ac)["diar"] == [0, 2, 4, 6]
+    assert T.plan(True, "off", "off", root, ALL12, ac=False)["diar"] is None
+    assert T.plan(False, "auto", "off", root, ALL12, ac=False)["diar"] is None   # GPU diarizer
 
 
 def test_spinning_follows_the_power_source():
@@ -87,7 +87,7 @@ def test_engine_rebuilds_the_cpu_session_when_unplugged_and_replugged(monkeypatc
     assert d.installed == [False]                            # battery: spinning off
     assert eng.power_events[-1][1] is False
     if E.cpu_topology.available() and eng.pins["why"] != "no hybrid CPU topology found (or not Linux)":
-        assert eng.pins["diar"] is None and eng._pin_gen == gen + 1
+        assert eng.pins["diar"] and eng._pin_gen == gen + 1   # still pinned on battery
     state["ac"] = True
     eng._power_checked = 0.0
     eng._check_power()

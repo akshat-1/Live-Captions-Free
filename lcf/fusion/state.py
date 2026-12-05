@@ -118,7 +118,12 @@ class FusionStream:
         self.max_wait_ms = cfg.max_wait_ms      # the engine adapts this for live CPU-diarizer feeds
         self.skips: deque[tuple[float, float]] = deque(maxlen=2000)   # pauses the diarizer skipped
         self.jumps: deque[tuple[float, float]] = deque(maxlen=2000)   # audio it skipped ahead over
-        self.hold_guess_ms: float | None = None  # safeguard: while behind, guess only after this
+        # safeguard (G2b round 2, amendment 4): while `hold`, no word is guessed; `degraded` from the
+        # first skip-ahead until the engine sees the diarizer keeping up again (recover)
+        self.hold = False
+        self.degraded = False
+        self.backstop_s = 40.0                  # max_backlog_s + 30: a diarizer that stopped altogether
+        self.paced = False                      # the engine sends the backlog (set_backlog) for this feed
         self.n_unknown = 0                      # words committed as SPEAKER_?? (skipped ahead)
         # stats
         self.n_words_committed = 0
@@ -153,6 +158,7 @@ class FusionStream:
         there get SPEAKER_??, including any already shown with a guess."""
         if kind == "behind":
             self.jumps.append((t0, t1))
+            self.hold = self.degraded = True
             for seg in list(self.recent) + ([self.cur] if self.cur else []):
                 hit = [p for p in seg.words if not p.unknown and p.guessed and self._overlaps_jump(p.pw)]
                 for p in hit:
@@ -169,6 +175,32 @@ class FusionStream:
         items = [p for sg in segs for p in sg.words] + (self.cand.items if self.cand else [])
         for p in items:
             self._check_skip(p, [(t0, t1)])
+
+    def set_backlog(self, backlog_ms: float) -> None:
+        """Once a second from the engine (real-time feeds): start / release the hold. Between samples
+        tick() starts the hold too, from its own view of the backlog (now - coverage)."""
+        self.paced = True
+        if backlog_ms > self.max_wait_ms:
+            self.hold = True
+        elif self.hold and not self.degraded and backlog_ms <= 0.8 * self.max_wait_ms and self.release_ok():
+            self.hold = False
+
+    def recover(self) -> None:
+        """The diarizer keeps up again (engine: no skip-ahead for 60 s, backlog low for 30 s)."""
+        self.degraded = False
+
+    def release_ok(self) -> bool:
+        """Every word waiting around the last cut is committed, none has waited past max_wait, and
+        coverage has reached past the last cut up to the fusion horizon (now - max_wait)."""
+        mw = self.max_wait_ms / 1000
+        if any(self.now - pw.w.t1 >= mw for pw in self.pending):
+            return False
+        covered = self.timeline.covered_until if self.timeline is not None else self.now
+        if self.jumps:
+            last = max(b for _, b in self.jumps)
+            if covered < last or any(pw.w.t0 < last for pw in self.pending):
+                return False
+        return covered >= self.now - mw
 
     def _overlaps_jump(self, pw: _PWord) -> bool:
         w0, w1 = pw.w.t0, pw.w.t1
@@ -213,17 +245,19 @@ class FusionStream:
         self.now = max(self.now, now)
         wait = self.cfg.wait_after_word_ms / 1000
         max_wait = self.max_wait_ms / 1000
-        guess_after = max(max_wait, (self.hold_guess_ms or 0) / 1000)
         ref_now = self._ref_now()
+        if self.paced and self.timeline is not None and self.now - self.timeline.covered_until > max_wait:
+            self.hold = True                    # behind: no guess (released only by set_backlog)
         while self.pending:
             pw = self.pending[0]
             if self.local:
                 self._place(pw, None, 1.0, guessed=False)
             else:
                 covered = self.timeline.covered_until
+                late = self.now - pw.w.t1
                 if self.jumps and self._overlaps_jump(pw):
                     # skipped ahead: no speaker evidence exists for this word - never guess it
-                    if covered >= pw.w.t1 or (self.allow_guess and self.now - pw.w.t1 >= guess_after):
+                    if covered >= pw.w.t1 or (self.allow_guess and late >= self.backstop_s):
                         self._place_unknown(pw)
                         self.pending.popleft()
                         continue
@@ -231,9 +265,11 @@ class FusionStream:
                 if covered >= pw.w.t1 + wait or (covered >= pw.w.t1 and self._utt_done(pw.utt_id)):
                     ws = self.timeline.word_speaker(pw.w.t0, pw.w.t1)
                     self._place(pw, ws.speaker, ws.conf, guessed=False, overlap=ws.overlap)
-                elif self.allow_guess and self.now - pw.w.t1 >= guess_after:
+                elif self.allow_guess and not self.hold and late >= max_wait:
                     ws = self.timeline.word_speaker(pw.w.t0, pw.w.t1)
                     self._place(pw, ws.speaker, ws.conf * 0.5, guessed=True, overlap=ws.overlap)
+                elif self.allow_guess and self.hold and late >= self.backstop_s:
+                    self._place_unknown(pw)             # the diarizer stopped: unknown, never a guess
                 else:
                     break
             self.pending.popleft()

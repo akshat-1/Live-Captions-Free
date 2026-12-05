@@ -45,10 +45,12 @@ class Cluster:
     manual: bool = False
     best: tuple | None = None                # (closest saved voice, similarity, runner-up) for reports
     misses: int = 0                          # recent fingerprints in a row that don't fit the name
-    # safeguard (G2b round 2): after the diarizer skipped ahead, names are withdrawn; a name comes
-    # back only when a fingerprint of speech after the skip clears the strict first-decision bar
+    # safeguard (G2b round 2, amendment 4): after the diarizer skipped ahead the label may be anyone.
+    # `strict`: no saved name until the recovery rule passes on speech after the last skip
     strict: bool = False
     held: str | None = None                  # the user-given name's voice, waiting for a match
+    fresh: list = field(default_factory=list)  # fingerprints of separate speech since the last skip
+    fresh_s: float = 0.0                     # clean speech since the last skip (s)
 
 
 @dataclass
@@ -57,6 +59,12 @@ class _Stream:
     clusters: dict[str, Cluster] = field(default_factory=dict)
     seg_done: dict[str, float] = field(default_factory=dict)   # seg_id -> words processed up to t1
     waiting: list = field(default_factory=list)                # commits the diarizer hasn't covered yet
+    # degraded_diarization (G2b round 2, amendment 4): from the first skip-ahead until the engine
+    # reports the diarizer keeping up again; no automatic names meanwhile
+    degraded: bool = False
+    cut: float = float("-inf")                # end of the last skipped span (session s)
+    versioned: bool = False                   # names carry valid_from since the first skip-ahead
+    now: float = 0.0                          # newest committed speech seen (session s)
 
 
 def label_index(label: str) -> int | None:
@@ -91,9 +99,16 @@ class SpeakerIdentifier:
         if label_index(ev.speaker) is not None:
             self._put(("commit", ev))
 
-    def on_skip_ahead(self, sid: str) -> None:
-        """The diarizer skipped audio on this stream: its labels may now belong to other people."""
-        self._put(("skip_ahead", sid))
+    def on_skip_ahead(self, sid: str, t0: float = 0.0, t1: float = 0.0) -> None:
+        """The diarizer skipped [t0, t1) on this stream: its labels may now belong to other people."""
+        self._put(("skip_ahead", sid, t0, t1))
+
+    def on_recovered(self, sid: str) -> None:
+        """The engine sees the diarizer keeping up again (no skip-ahead for 60 s, backlog low 30 s)."""
+        self._put(("recovered", sid))
+
+    RECOVER_CLEAN_S = 10.0                   # clean speech of a label since the last skip
+    RECOVER_AGREE = 2                        # fingerprints that agree on the same saved voice
 
     def forget_stream(self, sid: str) -> None:
         self._put(("drop", sid))
@@ -154,7 +169,15 @@ class SpeakerIdentifier:
                         done["error"] = str(e)
                     ev.set()
                 elif kind == "skip_ahead":
-                    self._withdraw(item[1])
+                    self._withdraw(*item[1:])
+                elif kind == "recovered":
+                    st = self.streams.get(item[1])
+                    if st is not None and st.degraded:
+                        st.degraded = False
+                        log.info("[%s] diarizer keeps up again: saved names may come back", item[1])
+                        for cl in list(st.clusters.values()):
+                            if cl.strict:
+                                self._recover(item[1], cl)
                 elif kind == "drop":
                     st = self.streams.pop(item[1], None)
                     if st is not None:                    # kept briefly for reports (bench)
@@ -191,7 +214,14 @@ class SpeakerIdentifier:
         if len(st.seg_done) > 500:                       # bounded
             for k in list(st.seg_done)[:250]:
                 st.seg_done.pop(k)
-        cl = st.clusters.setdefault(ev.speaker, Cluster(ev.speaker))
+        st.now = max(st.now, ev.t1)
+        if st.versioned:                                 # speech from before the last cut: not this label's
+            words = [w for w in words if w.t0 >= st.cut]
+            if not words:
+                return
+        cl = st.clusters.get(ev.speaker)
+        if cl is None:                                   # a label first heard after a skip: strict too
+            cl = st.clusters[ev.speaker] = Cluster(ev.speaker, strict=st.versioned)
         idx = label_index(ev.speaker)
         # merge words into spans (small gaps inside a sentence), keep clean ones
         spans, cur = [], [words[0].t0, words[0].t1]
@@ -225,6 +255,7 @@ class SpeakerIdentifier:
             cl.pieces.append(audio)
             cl.pending_s += audio.size / SR
             cl.clean_s += audio.size / SR
+            cl.fresh_s += audio.size / SR
         need = self.cfg.first_decision_s if cl.n_emb == 0 else self.cfg.update_every_s
         if cl.pending_s >= need:
             x = np.concatenate(cl.pieces)[-int(MAX_EMBED_S * SR):]
@@ -243,12 +274,15 @@ class SpeakerIdentifier:
             c = e if cl.centroid is None else cl.centroid * cl.n_emb + e
             cl.centroid = c / max(float(np.linalg.norm(c)), 1e-9)
             cl.n_emb += 1
-            self._decide(ev.stream_id, cl, e)
+            if cl.strict:
+                cl.fresh.append(e)
+            else:
+                self._decide(ev.stream_id, cl, e)
+        if cl.strict and not st.degraded:
+            self._recover(ev.stream_id, cl)
 
-    def _withdraw(self, sid: str) -> None:
-        st = self.streams.get(sid)
-        if st is None:
-            return
+    def _withdraw(self, sid: str, t0: float = 0.0, t1: float = 0.0) -> None:
+        st = self._stream(sid)
         named = False
         for cl in st.clusters.values():
             named = named or cl.profile_id is not None
@@ -256,14 +290,52 @@ class SpeakerIdentifier:
                 cl.held = cl.profile_id
             cl.profile_id, cl.score, cl.manual = None, 0.0, False
             cl.pieces, cl.pending_s, cl.centroid, cl.n_emb, cl.misses = [], 0.0, None, 0, 0
-            cl.strict = True
+            cl.strict, cl.fresh, cl.fresh_s = True, [], 0.0
         st.waiting = []                                   # lines from before the skip: not evidence
+        st.degraded, st.versioned = True, True
+        st.cut = max(st.cut, t1)
+
         self.n_withdrawals = getattr(self, "n_withdrawals", 0) + 1
         self.history.append({"stream": sid, "label": "*", "name": None, "score": 0.0, "clean_s": 0.0,
                              "n_emb": 0, "withdrawn": True})
         del self.history[:-200]
         if named:
             log.info("[%s] diarizer skipped ahead: speaker names withdrawn until voices match again", sid)
+        self._publish(sid, valid_from=t0)                 # lines from the skipped span on: no names
+
+    def _recover(self, sid: str, cl: Cluster) -> None:
+        """degraded_diarization is over for the stream; a label gets a saved name back only when, on
+        speech since the last skip: >= 10 s clean, >= 2 fingerprints of separate speech each have the
+        same saved voice as best match at the full bar (early_threshold, margin), none matches
+        someone else at that bar, and the label's combined fingerprint passes the same bar."""
+        st = self.streams[sid]
+        if st.degraded or not cl.strict or cl.fresh_s < self.RECOVER_CLEAN_S or len(cl.fresh) < self.RECOVER_AGREE:
+            return
+        thr, margin = self.cfg.early_threshold, self.cfg.margin
+        taken = {c.profile_id for c in st.clusters.values() if c is not cl and c.profile_id}
+        votes = []
+        for e in cl.fresh:
+            best, s1, s2 = self.store.match(e)
+            if best is not None and s1 >= thr and s1 - max(s2, -1.0) >= margin:
+                votes.append(best.profile_id)
+        if not votes or len(set(votes)) > 1 or len(votes) < self.RECOVER_AGREE:
+            cl.best = (None, 0.0, 0.0)
+            return
+        pid = votes[0]
+        c = np.mean(np.stack(cl.fresh), axis=0)
+        c = c / max(float(np.linalg.norm(c)), 1e-9)
+        best, s1, s2 = self.store.match(c)
+        cl.best = (best.name if best else None, round(s1, 3), round(s2, 3))
+        if best is None or best.profile_id != pid or s1 < thr or s1 - max(s2, -1.0) < margin or pid in taken:
+            return
+        cl.profile_id, cl.score, cl.strict = pid, s1, False
+        cl.manual = cl.held == pid                        # the user's own name comes back as theirs
+        cl.held = None
+        self.history.append({"stream": sid, "label": cl.label, "name": best.name, "score": round(s1, 3),
+                             "clean_s": round(cl.fresh_s, 2), "n_emb": len(cl.fresh), "recovered": True})
+        del self.history[:-200]
+        log.info("[%s] %s recognised as %s again (%d fingerprints agree, %.1f s clean speech since the skip)",
+                 sid, cl.label, best.name, len(votes), cl.fresh_s)
         self._publish(sid)
 
     DRIFT_MISSES = 2                                   # ~12 s of someone else's clean speech
@@ -285,23 +357,8 @@ class SpeakerIdentifier:
 
     def _decide(self, sid: str, cl: Cluster, e: np.ndarray) -> None:
         # the very first fingerprint (2 s of speech) must clear a stricter bar than later ones
-        thr = self.cfg.early_threshold if (cl.n_emb <= 1 or cl.strict) else self.cfg.threshold
+        thr = self.cfg.early_threshold if cl.n_emb <= 1 else self.cfg.threshold
         margin = self.cfg.margin
-        if cl.held is not None:                       # user-given name withdrawn by a skip-ahead
-            p = self.store.get(cl.held)
-            if p is None:
-                cl.held = None
-            elif p.centroid is not None:
-                best, s1, s2 = self.store.match(e)
-                if best is not None and best.profile_id == cl.held and s1 >= self.cfg.early_threshold \
-                        and s1 - max(s2, -1.0) >= margin:
-                    st = self.streams[sid]
-                    if not any(c is not cl and c.profile_id == cl.held for c in st.clusters.values()):
-                        cl.profile_id, cl.score, cl.manual, cl.held, cl.strict = p.profile_id, 1.0, True, None, False
-                        self.history.append({"stream": sid, "label": cl.label, "name": p.name, "score": round(s1, 3),
-                                             "clean_s": round(cl.clean_s, 2), "n_emb": cl.n_emb, "restored": True})
-                        self._publish(sid)
-                        return
         if cl.manual and cl.profile_id:
             p = self.store.get(cl.profile_id)
             # learn the named voice - unless the diarizer label clearly drifted to someone else
@@ -320,7 +377,7 @@ class SpeakerIdentifier:
         cl.best = (best.name if best else None, round(s1, 3), round(s2, 3))
         old = (cl.profile_id, round(cl.score, 2))
         if best is not None and s1 >= thr and s1 - max(s2, -1.0) >= margin:
-            cl.profile_id, cl.score, cl.strict = best.profile_id, s1, False
+            cl.profile_id, cl.score = best.profile_id, s1
             if float(np.dot(best.centroid, e)) >= thr + 0.1:   # confident: let the voice adapt
                 self.store.update(best.profile_id, e)
         elif cl.profile_id and s1 < self.cfg.threshold - 0.05:
@@ -356,11 +413,14 @@ class SpeakerIdentifier:
             if other is not cl and other.profile_id == p.profile_id:
                 other.profile_id, other.score, other.manual = None, 0.0, False
         cl.profile_id, cl.score, cl.manual = p.profile_id, 1.0, True
-        self._publish(sid)
+        cl.strict, cl.held = False, None                 # the user says who it is
+        self._publish(sid, valid_from=st.cut if st.versioned else None)   # lines since the last cut
         return {"label": label, "name": p.name, "profile_id": p.profile_id,
                 "voice_known": p.centroid is not None}
 
-    def _publish(self, sid: str) -> None:
+    def _publish(self, sid: str, valid_from: float | None = None) -> None:
+        """Send the names. Once the stream has skipped ahead they apply only from `valid_from`
+        (default: the newest speech seen), so earlier lines keep the names they were shown with."""
         st = self.streams.get(sid)
         names = {}
         for cl in (st.clusters.values() if st else []):
@@ -368,6 +428,9 @@ class SpeakerIdentifier:
             if p is not None:
                 names[cl.label] = SpeakerName(name=p.name, profile_id=p.profile_id, score=round(cl.score, 3),
                                               source="user" if cl.manual else "auto")
-        ev = SpeakerNames(stream_id=sid, names=names)
+        vf = None
+        if st is not None and st.versioned:
+            vf = round(st.now if valid_from is None else valid_from, 3)
+        ev = SpeakerNames(stream_id=sid, names=names, valid_from=vf)
         self.last[sid] = ev
         self.emit(ev)

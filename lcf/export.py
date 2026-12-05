@@ -62,9 +62,12 @@ def load(db_path: str | Path, session: str = "last", stream_id: str | None = Non
         args.append(stream_id)
     names = {(st, lab): name for st, lab, name in
              db.execute("SELECT stream_id, label, name FROM speaker_names WHERE session_id = ?", (sid,))}
+    from lcf.sinks.sqlite import name_history
+    hist = name_history(db, sid)           # names by line start (after the diarizer skipped ahead)
     lines = [Line(*r) for r in db.execute(q + " ORDER BY t0", args).fetchall()]
     for ln in lines:                       # show the names given to speakers in this session
-        ln.speaker = names.get((ln.stream_id, ln.speaker), ln.speaker)
+        n = names.get((ln.stream_id, ln.speaker)) if hist is None else hist.name(ln.stream_id, ln.speaker, ln.t0)
+        ln.speaker = n or ln.speaker
     db.close()
     origin = lines[0].t0 if lines else 0.0
     if stream_id:

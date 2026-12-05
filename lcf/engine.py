@@ -55,6 +55,10 @@ class StreamState:
     diar_skips: list = field(default_factory=list)       # (t0, t1) session times skipped (bounded)
     diar_jumps: list = field(default_factory=list)       # (t0, t1) skipped ahead: diarizer fell behind
     diar_dropped: int = 0              # samples the diarizer lost to the ring buffer (must stay 0)
+    last_jump: float | None = None     # session time of the last skip-ahead (degraded_diarization)
+    recovered: bool = False            # ...and whether the diarizer has kept up again since
+    low_since: float | None = None     # backlog below 2.5 s continuously since (session s)
+    recoveries: list = field(default_factory=list)       # session times degraded_diarization ended
     pace_q: deque = field(default_factory=deque)         # (now, staleness, lag) from the diarizer
     pacing: dict | None = None         # real-time feeds: lag / backlog series, adaptive wait, watchdog
     session: object | None = None      # current ASR utterance session
@@ -879,15 +883,17 @@ class Engine:
         n = st.ring.end - self.SKIP_KEEP - st.diar_cursor
         if n <= 0:
             return False
-        self._diar_skip(sid, st, n, kind="behind")
+        t0, t1 = self._diar_skip(sid, st, n, kind="behind")
+        st.last_jump = self.clock.seconds()
+        st.recovered, st.low_since = False, None
         log.warning("[%s] speaker labels %.1f s behind: diarizer skipped ahead %.1f s", sid,
                     (st.ring.end - st.diar_front + n) / SR, n / SR)
         if self.speakers is not None:
-            self.speakers.on_skip_ahead(sid)
+            self.speakers.on_skip_ahead(sid, t0, t1)
         self._put(("diar_behind", sid))
         return True
 
-    def _diar_skip(self, sid: str, st: StreamState, n: int, kind: str = "pause") -> None:
+    def _diar_skip(self, sid: str, st: StreamState, n: int, kind: str = "pause") -> tuple[float, float]:
         """Skip n samples (a pause, or - safeguard - audio the diarizer is too far behind on): the
         diarizer doesn't see them; its next sample maps after them."""
         c = st.diar_cursor
@@ -908,6 +914,7 @@ class Engine:
         # fusion may treat the pause as covered once the frames before the cut are out
         st.pending_cover.append((st.diar_fed, t1))
         self._release_covers(sid, st)
+        return t0, t1
 
     def _release_covers(self, sid: str, st: StreamState, everything: bool = False) -> None:
         while st.pending_cover and (everything or st.pending_cover[0][0] <= st.diar_emitted):
@@ -986,12 +993,29 @@ class Engine:
                 p["max_wait"].append((round(now, 2), v))
         if p["dog"] is not None and p["dog"].sample(now, backlog, fs.max_wait_ms):
             self._behind_warning(st, now)
-        if self.safeguard_on:
-            # while behind, don't guess at max_wait: wait for real frames or a skip-ahead instead
-            if backlog > fs.max_wait_ms:
-                fs.hold_guess_ms = self.max_backlog * 1000 / SR + 5000
-            elif backlog <= 0.8 * fs.max_wait_ms:
-                fs.hold_guess_ms = None
+        # no guessing while behind or around a cut (amendment 4; any configuration): words wait for
+        # real frames or become SPEAKER_??
+        fs.backstop_s = self.max_backlog / SR + 30.0
+        fs.set_backlog(backlog)
+        # degraded_diarization ends only when the diarizer demonstrably keeps up again
+        if st.last_jump is not None and not st.recovered:
+            if backlog < self.RECOVER_BACKLOG_MS:
+                st.low_since = now if st.low_since is None else st.low_since
+            else:
+                st.low_since = None
+            if now - st.last_jump >= self.RECOVER_NO_JUMP_S and st.low_since is not None \
+                    and now - st.low_since >= self.RECOVER_LOW_S:
+                st.recovered = True
+                fs.recover()
+                st.recoveries.append(round(now, 2))
+                log.info("[%s] speaker labels keep up again (no skip-ahead for %.0f s, backlog low for %.0f s)",
+                         sid, now - st.last_jump, now - st.low_since)
+                if self.speakers is not None:
+                    self.speakers.on_recovered(sid)
+
+    RECOVER_NO_JUMP_S = 60.0
+    RECOVER_LOW_S = 30.0
+    RECOVER_BACKLOG_MS = 2500.0
 
     # ---- moving the diarizer's model between devices --------------------------------------------
     def _diarizers(self) -> list:
@@ -1080,8 +1104,9 @@ class Engine:
             self._notice("Speaker labels are falling behind (the GPU is busy). Some lines may show an "
                          "unknown speaker until it catches up.")
         else:
-            self._notice("Speaker labels are falling behind on this CPU (the diarizer is slower than "
-                         "the audio; on battery the CPU runs slower). Switch speaker labels to the GPU?",
+            self._notice("Speaker labels are limited: this CPU can't keep up with the audio (on battery "
+                         "it runs slower). Some lines show an unknown speaker and saved names are off "
+                         "until it catches up. Plug in, or switch speaker labels to the GPU?",
                          action={"op": "set_diar_device", "device": "gpu", "label": "Use the GPU"})
 
     def _notice(self, text: str, action: dict | None = None) -> None:
@@ -1138,6 +1163,7 @@ class Engine:
             detail["diar_backlog_warnings"] = len(st.pacing["warnings"])
         if st.diar_jumps:
             detail.update(diar_jumps=len(st.diar_jumps), diar_jumped_s=round(sum(b - a for a, b in st.diar_jumps), 2))
+            detail["degraded_diarization"] = st.last_jump is not None and not st.recovered
         if st.diar_dropped:
             detail["diar_dropped_blocks"] = st.diar_dropped // 320
         state = st.state if st.state in ("starting", "attached", "detached", "paused", "stopped") else "attached"

@@ -98,6 +98,9 @@ class SpeakerNames(_Base):
     type: Literal["names"] = "names"
     stream_id: str
     names: dict[str, SpeakerName] = Field(default_factory=dict)
+    # None: for every line of the stream. A time (session s): only for lines starting at or after
+    # it; earlier lines keep their names (after the diarizer skipped ahead; lcf.names)
+    valid_from: float | None = None
 
 
 class FeedInfo(BaseModel):

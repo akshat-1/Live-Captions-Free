@@ -57,7 +57,29 @@ CREATE TABLE IF NOT EXISTS speaker_names (
     profile_id TEXT,
     PRIMARY KEY (session_id, stream_id, label)
 );
+-- names over time (after the diarizer skipped ahead names apply from valid_from on; earlier lines
+-- keep theirs). valid_from NULL: the whole stream. speaker_names holds the latest mapping.
+CREATE TABLE IF NOT EXISTS speaker_name_history (
+    session_id TEXT NOT NULL,
+    stream_id TEXT NOT NULL,
+    valid_from REAL,
+    names TEXT NOT NULL              -- JSON {label: name}
+);
+CREATE INDEX IF NOT EXISTS speaker_name_history_s ON speaker_name_history (session_id, stream_id);
 """
+
+
+def name_history(db: sqlite3.Connection, session_id: str):
+    """lcf.names.NameHistory for a session, or None for sessions recorded before names had times."""
+    from lcf.names import NameHistory
+    rows = db.execute("SELECT stream_id, valid_from, names FROM speaker_name_history WHERE session_id = ? "
+                      "ORDER BY rowid", (session_id,)).fetchall()
+    if not rows:
+        return None
+    h = NameHistory()
+    for stream, vf, names in rows:
+        h.apply(stream, json.loads(names), vf)
+    return h
 
 
 def connect(path: str | Path) -> sqlite3.Connection:
@@ -164,6 +186,14 @@ class SqliteSink:
             db.execute("DELETE FROM speaker_names WHERE session_id = ? AND stream_id = ?", (sid, ev.stream_id))
             db.executemany("INSERT INTO speaker_names (session_id, stream_id, label, name, profile_id) VALUES (?, ?, ?, ?, ?)",
                            [(sid, ev.stream_id, lab, n.name, n.profile_id) for lab, n in ev.names.items()])
+            if ev.valid_from is None:
+                db.execute("DELETE FROM speaker_name_history WHERE session_id = ? AND stream_id = ?",
+                           (sid, ev.stream_id))
+            else:
+                db.execute("DELETE FROM speaker_name_history WHERE session_id = ? AND stream_id = ? "
+                           "AND valid_from >= ?", (sid, ev.stream_id, ev.valid_from))
+            db.execute("INSERT INTO speaker_name_history (session_id, stream_id, valid_from, names) VALUES (?, ?, ?, ?)",
+                       (sid, ev.stream_id, ev.valid_from, json.dumps({lab: n.name for lab, n in ev.names.items()})))
         elif isinstance(ev, Feeds):
             now = ev.t_emit
             current = {f.stream_id: f for f in ev.feeds}
