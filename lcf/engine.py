@@ -869,7 +869,8 @@ class Engine:
             for fr in st.diar.feed(x):
                 self._emit_diar(sid, st, fr)
             worked = True
-            if st.dgate is None and not (live and st.ring.end - st.diar_cursor >= self.live_read):
+            if st.dgate is None and not (live and st.ring.end - st.diar_cursor >= self.live_read) \
+                    and not (final and self.forced_cuts is not None):   # experiment: cuts up to the end
                 break
         return worked
 
