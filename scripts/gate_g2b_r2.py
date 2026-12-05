@@ -510,13 +510,15 @@ def summary() -> None:
 
 def stop_check(run_name: str) -> None:
     """Stop rule (G2b-gate.md): accuracy below its threshold, a pause-clip check failing, or a wrong
-    name / stranger named -> exit 2 (the protocol stops and the trade-off table is reported)."""
+    name / stranger named; on battery runs also lost blocks or guessed speakers -> exit 2 (the protocol stops and the trade-off table is reported)."""
     f = OUT / f"{run_name}.json"
     if not f.exists():
         print(f"stop-check: {run_name} has no report (run failed to start?)")
         raise SystemExit(0)
     r = json.loads(f.read_text())
     keys = {"accuracy", "accuracy_labelled", "wrong_names", "strangers", "post_cut_acc", "spurious", "first_words"}
+    if r.get("gate") == "battery":           # amendment 4: also lost blocks and guessed speakers
+        keys |= {"lost", "guessed"}
     bad = [c for c in r["checks"] if c["key"] in keys and c["ok"] is False]
     if bad:
         print("=== STOP RULE: " + run_name + ": " + "; ".join(f"{c['check']} = {c['value']}" for c in bad), flush=True)
