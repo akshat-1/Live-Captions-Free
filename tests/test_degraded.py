@@ -236,3 +236,17 @@ def test_names_history_whole_stream_and_from_a_time():
     assert h.name("s", "SPEAKER_01") == "Bob"
     h.apply("s", {"SPEAKER_01": "Cy"}, None)              # a whole-stream mapping replaces all
     assert h.name("s", "SPEAKER_01", 5.0) == "Cy"
+
+
+def test_after_recovery_a_name_goes_at_the_first_fingerprint_that_misses(tmp_path):
+    w, ident = ident_with_ann_and_bob(tmp_path)
+    ident.on_skip_ahead("s", 10.0, 15.0)
+    ident.on_recovered("s")
+    talk(w, ident, 0, 2, 20.0, 16.0, "c")                 # label 1 = Bob: named again
+    ident.flush()
+    assert _names(w) == {"SPEAKER_01": "Bob"}
+    talk(w, ident, 0, 1, 36.0, 16.0, "d")                 # the diarizer mixes Ann into label 1
+    ident.flush()
+    assert _names(w) == {}                                # gone at the first miss
+    assert getattr(ident, "n_bar_drops", 0) == 1
+    ident.stop()

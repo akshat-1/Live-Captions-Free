@@ -262,7 +262,19 @@ class SpeakerIdentifier:
             cl.pieces, cl.pending_s = [], 0.0
             e = self.emb.embed(x)
             self.n_embeddings += 1
-            if self._drifted(cl, e):
+            if st.versioned and self._fails_bar(cl, e):
+                # amendment 5: after a skip-ahead, a shown automatic name must keep passing the full
+                # bar on every new fingerprint; at the first miss it goes, and the label goes back
+                # to the recovery rule
+                log.info("[%s] %s: newest voice sample doesn't clearly match %s: name dropped", ev.stream_id,
+                         cl.label, self.store.get(cl.profile_id).name if cl.profile_id else "?")
+                cl.profile_id, cl.score, cl.misses = None, 0.0, 0
+                cl.strict, cl.fresh, cl.fresh_s = True, [], 0.0     # count again from here (e is added below)
+                self.n_bar_drops = getattr(self, "n_bar_drops", 0) + 1
+                self.history.append({"stream": ev.stream_id, "label": cl.label, "name": None, "score": 0.0,
+                                     "clean_s": round(cl.clean_s, 2), "n_emb": cl.n_emb, "bar_miss": True})
+                self._publish(ev.stream_id)
+            elif self._drifted(cl, e):
                 # the diarizer reused this label for someone else: forget the old voice and name,
                 # and judge the label again from what it sounds like now
                 log.info("[%s] %s no longer sounds like %s: name dropped", ev.stream_id, cl.label,
@@ -337,6 +349,15 @@ class SpeakerIdentifier:
         log.info("[%s] %s recognised as %s again (%d fingerprints agree, %.1f s clean speech since the skip)",
                  sid, cl.label, best.name, len(votes), cl.fresh_s)
         self._publish(sid)
+
+    def _fails_bar(self, cl: Cluster, e: np.ndarray) -> bool:
+        """A shown automatic name whose newest fingerprint is not clearly that saved voice (best match,
+        >= early_threshold, margin ahead of the runner-up)."""
+        if cl.manual or not cl.profile_id or cl.strict:
+            return False
+        best, s1, s2 = self.store.match(e)
+        return not (best is not None and best.profile_id == cl.profile_id and s1 >= self.cfg.early_threshold
+                    and s1 - max(s2, -1.0) >= self.cfg.margin)
 
     DRIFT_MISSES = 2                                   # ~12 s of someone else's clean speech
 

@@ -155,36 +155,86 @@ def caption_wer(clip: str, words, to_file, audio_s: float | None = None) -> dict
 
 
 def names_check(events, rttm: str, to_file, jumps: list) -> dict:
-    """Every name ever shown, judged against who the label really was in that stretch: the time
-    between two skip-aheads (labels may change people only there, and names are withdrawn then)."""
-    from lcf.events import SpeakerNames
+    """Every name shown, judged word by word (amendment 5): the words shown under a name are its
+    label's words from when the name appears until it is withdrawn or replaced (lines resolve names
+    by start time, lcf.names). Wrong: another person has >= 3 single-speaker words under it, or the
+    named person is not their majority. Stranger: FEE013 has >= 3 words under a name. No
+    single-speaker word under a name: "unverified" (listed, not wrong)."""
+    from lcf.events import Commit, Relabel, SpeakerNames
+    from lcf.names import NameHistory
     turns = M.read_rttm(rttm)
-    words = M.final_words(events)
-    cuts = sorted(b for _, b in jumps)
-    epoch = lambda t: sum(1 for c in cuts if c <= t)  # noqa: E731
-    votes: dict = collections.defaultdict(collections.Counter)
-    for w in words:
-        if w.unknown:
-            continue
-        refs = M.ref_speakers_at(turns, to_file(w.t0), to_file(w.t1))
-        if len(refs) == 1:
-            votes[(w.speaker, epoch(w.t0))][refs[0]] += 1
-    truth = {k: c.most_common(1)[0][0] for k, c in votes.items()}
-    shown, seen = [], set()
-    for e in events:
-        if isinstance(e, SpeakerNames):
-            for lab, sn in e.names.items():
-                key = (lab, sn.name, epoch(e.t_emit))
-                if key in seen:
+    hist = NameHistory()
+    segs: dict = {}                      # seg_id -> (stream, label, line t0, [(t0, t1)])
+    shown_as: dict = {}                  # (seg_id, word index) -> name it is currently shown with
+    inst: list = []                      # name instances: {label, name, at, votes}
+    active: dict = {}                    # (stream, label) -> instance index
+    ref_cache: dict = {}
+
+    def ref(t0, t1):
+        k = (t0, t1)
+        if k not in ref_cache:
+            rs = M.ref_speakers_at(turns, to_file(t0), to_file(t1))
+            ref_cache[k] = rs[0] if len(rs) == 1 else None
+        return ref_cache[k]
+
+    def resolve(seg_ids):
+        for sid in seg_ids:
+            stream, lab, lt0, ws = segs[sid]
+            n = hist.name(stream, lab, lt0) if lab != M.UNKNOWN else None
+            for i, (t0, t1, unk) in enumerate(ws):
+                if unk or n is None:
+                    shown_as.pop((sid, i), None)
                     continue
-                seen.add(key)
-                real = truth.get((lab, key[2]))
-                shown.append({"label": lab, "name": sn.name, "source": sn.source, "at_s": round(to_file(e.t_emit), 1),
-                              "epoch": key[2], "truth": real, "wrong": real != sn.name,
-                              "stranger": real == STRANGER})
-    return {"shown": shown, "wrong_names": sum(1 for x in shown if x["wrong"]),
+                if shown_as.get((sid, i)) == n:
+                    continue
+                shown_as[(sid, i)] = n
+                j = active.get((stream, lab))
+                if j is None or inst[j]["name"] != n:       # an earlier line keeps an old name
+                    j = max((k for k, x in enumerate(inst) if x["key"] == (stream, lab) and x["name"] == n),
+                            default=None)
+                if j is None:
+                    continue
+                inst[j]["words"][(round(t0, 3), round(t1, 3))] = ref(t0, t1) or "multi/none"
+
+    for e in events:
+        if isinstance(e, Commit):
+            segs[e.seg_id] = (e.stream_id, e.speaker, e.t0, [(w.t0, w.t1, bool(w.unknown)) for w in e.words])
+            for k in [k for k in shown_as if k[0] == e.seg_id]:
+                shown_as.pop(k)
+            resolve([e.seg_id])
+        elif isinstance(e, Relabel):
+            for sid in e.seg_ids:
+                if sid in segs:
+                    st_, _, lt0, ws = segs[sid]
+                    segs[sid] = (st_, e.new_speaker, lt0, ws)
+            resolve([sid for sid in e.seg_ids if sid in segs])
+        elif isinstance(e, SpeakerNames):
+            hist.apply(e.stream_id, {k: v.name for k, v in e.names.items()}, e.valid_from)
+            latest = hist.latest(e.stream_id)
+            for (stream, lab), j in list(active.items()):
+                if stream == e.stream_id and latest.get(lab) != inst[j]["name"]:
+                    active.pop((stream, lab))
+            for lab, sn in e.names.items():
+                if (e.stream_id, lab) not in active:
+                    inst.append({"key": (e.stream_id, lab), "label": lab, "name": sn.name, "source": sn.source,
+                                 "at_s": round(to_file(e.t_emit), 1), "words": {}})
+                    active[(e.stream_id, lab)] = len(inst) - 1
+            resolve([sid for sid, v in segs.items() if v[0] == e.stream_id])
+    shown = []
+    for x in inst:
+        votes = collections.Counter(x["words"].values())        # each word once
+        v = {k: n for k, n in votes.items() if k != "multi/none"}
+        others = {k: n for k, n in v.items() if k != x["name"]}
+        verified = bool(v)
+        wrong = verified and (any(n >= 3 for n in others.values()) or max(v, key=v.get) != x["name"])
+        shown.append({"label": x["label"], "name": x["name"], "source": x["source"], "at_s": x["at_s"],
+                      "words_under": dict(votes), "verified": verified, "wrong": wrong,
+                      "stranger": v.get(STRANGER, 0) >= 3})
+    return {"rule": "word by word (amendment 5)", "shown": shown,
+            "wrong_names": sum(1 for x in shown if x["wrong"]),
             "strangers_named": sum(1 for x in shown if x["stranger"]),
-            "people_named": sorted({x["name"] for x in shown if not x["wrong"]})}
+            "unverified": sum(1 for x in shown if not x["verified"]),
+            "people_named": sorted({x["name"] for x in shown if x["verified"] and not x["wrong"]})}
 
 
 # ---- enrolment -------------------------------------------------------------------------------
@@ -461,6 +511,14 @@ def reports() -> list[dict]:
 
 def rescore() -> None:
     for r in reports():
+        log = OUT / f"{r['run']}-clip.jsonl"
+        if log.exists():
+            ev = M.load_events(str(log))
+            t0 = M.audio_t0(ev)
+            if r["names"].get("rule") is None:
+                r["names_epoch_rule"] = {k: r["names"][k] for k in ("wrong_names", "strangers_named")}
+            r["names"] = names_check(ev, str(CLIPS2[r["clip"]][1]), lambda t: t - t0,
+                                     r["info"].get("g2b", {}).get("jumps", []))
         r["checks"] = checks(r)
         (OUT / f"{r['run']}.json").write_text(json.dumps(r, indent=1, default=str))
         (OUT / f"{r['run']}.md").write_text(markdown(r))

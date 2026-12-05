@@ -825,6 +825,15 @@ class Engine:
         while not self._stop.is_set():
             if live and self._skip_ahead(sid, st):
                 worked = True
+            cap = None
+            if self.forced_cuts is not None:      # experiment: skip-aheads at fixed audio positions
+                r = self._forced_cut(sid, st)
+                if r == "skipped":
+                    worked = True
+                    continue
+                if r == "wait":
+                    break
+                cap = r
             avail = st.ring.end - st.diar_cursor
             if st.dgate is None:
                 act, want = "feed", avail
@@ -835,10 +844,13 @@ class Engine:
                 worked = True
                 continue
             n = min(want, avail)
+            capped = cap is not None and cap <= n
+            if capped:
+                n = cap
             if act == "wait" or n <= 0:
                 break
             # read in pieces of >= 100 ms; with the gate, a short piece it asked for exactly is fine
-            if n < step and not final and (st.dgate is None or n < want):
+            if n < step and not final and not capped and (st.dgate is None or n < want):
                 break
             if live:                              # one diarizer step per read: the skip check runs often
                 n = min(n, self.live_read)
@@ -862,6 +874,61 @@ class Engine:
         return worked
 
     SKIP_KEEP = SR                          # after a skip-ahead the diarizer goes on with the last 1 s
+
+    # ---- experiment hook (scripts/g2b_cut_replay.py): skip-aheads forced at fixed ring samples ----
+    forced_cuts: dict | None = None         # {"cuts": [(a, b), ...], "recover_at": sample|None, "reset": bool}
+
+    def _forced_cut(self, sid: str, st: StreamState):
+        """None/int: read on (at most int samples); "wait": the cut's end hasn't arrived; "skipped"."""
+        fc = self.forced_cuts
+        ra = fc.get("recover_at")
+        if ra is not None and st.diar_cursor >= ra and not fc.get("recovered"):
+            fc["recovered"] = True
+            if fc.get("reset"):                  # clear the diarizer's state; a cut for labels and names
+                t0, t1 = st.timeline.time_of(st.diar_front), st.timeline.time_of(st.diar_cursor)
+                st.diar.reset()
+                st.diar_fed = st.diar_emitted = 0
+                st.diar_segments = [(0, st.diar_cursor)]
+                self._release_covers(sid, st, everything=True)
+                st.diar_front = max(st.diar_front, st.diar_cursor)
+                st.diar_jumps.append((t0, t1))
+                self._put(("diar_skip", sid, t0, t1, "behind"))
+                self._put(("diar_cover", sid, t1))
+                if self.speakers is not None:
+                    self.speakers.on_skip_ahead(sid, t0, t1)
+            if self.speakers is not None:
+                self.speakers.on_recovered(sid)
+            fs = self.fusion.streams.get(sid)
+            if fs is not None:
+                fs.recover()
+            st.recoveries.append(round(st.timeline.time_of(st.diar_cursor), 2))
+            return "skipped"
+        cuts = fc["cuts"]
+        while cuts and cuts[0][1] <= st.diar_cursor:
+            cuts.pop(0)
+        if not cuts:
+            return None if ra is None or fc.get("recovered") else max(ra - st.diar_cursor, 1)
+        a, b = cuts[0]
+        if st.diar_cursor < a:
+            nxt = a if ra is None or fc.get("recovered") else min(a, ra)
+            return max(nxt - st.diar_cursor, 1)
+        if st.ring.end < b + 1280:
+            return "wait"
+        r = st.diar_fed % 1280                   # finish the current 80 ms frame first
+        if r:
+            x, actual = st.ring.read(st.diar_cursor, 1280 - r)
+            st.diar_cursor += x.shape[0]
+            st.diar_fed += x.shape[0]
+            for fr in st.diar.feed(x):
+                self._emit_diar(sid, st, fr)
+        n = b - st.diar_cursor
+        cuts.pop(0)
+        if n <= 0:
+            return "skipped"
+        t0, t1 = self._diar_skip(sid, st, n, kind="behind")
+        if self.speakers is not None:
+            self.speakers.on_skip_ahead(sid, t0, t1)
+        return "skipped"
 
     def _skip_ahead(self, sid: str, st: StreamState) -> bool:
         """Safeguard: the diarizer is more than max_backlog_s behind the newest audio. Jump to recent
