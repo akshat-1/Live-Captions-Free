@@ -16,6 +16,8 @@ reports/g2b/*
 !reports/g2b/ami-full.json
 !reports/g2b/gate4a.json
 !reports/g2b/openvino.json
+!reports/g2b/cut-replay.json
+!reports/g2b/cut-replay.md
 testdata/*.wav
 testdata/*.mp3
 testdata/*.flac

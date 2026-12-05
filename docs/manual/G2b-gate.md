@@ -229,6 +229,64 @@ one with the lowest unknown % wins. If none is accepted: stop and report the tab
 Then the three battery runs are repeated with the chosen candidate (charger out at the start of
 `batt-plugin`), with the same gate and stop rule; then the AC runs as planned.
 
+**Result (2026-12-06).** A bug in the replay was found and fixed first (`99de2da`): at the end of the
+file the rest of the audio was fed in one piece and later cuts were never applied (turbo-off: 20 of
+28). With the fix the replay reproduces the live runs (turbo-off 99.18 % vs 99.03 % live, unknown
+25.8 % vs 25.8 %). No candidate was accepted: every candidate failed `batt-plugin` (as-is 81.38 %,
+keep5 82.60 %, reset 88.65 %). backlog20 passed only its synthetic pattern, which has no recovery
+period and so does not contain the failure. Two failure modes were seen. (1) During the cuts,
+on `batt-plugin` only, MEO015 and MEE014 share labels (about 15 % of their words, live and replay).
+(2) After recovery the diarizer runs continuously on a state built across many cuts and merges
+people, differently live (2 people) and in the replay (4 people). The `reset` run also had about
+450 words with `SPEAKER_??` not marked unknown. That was an experiment-hook bug: `fs.recover()` was
+called from the diarizer thread, before the queued skip event reached fusion. Table:
+`reports/g2b/cut-replay.md`.
+
+## Amendment 6 (2026-12-06, user's choice "option 2"; before any code change)
+
+**Change (default for live feeds whenever the safeguard is on).**
+1. **Reset at every skip-ahead.** The diarizer finishes its current frame and flushes, so every
+   frame before the cut is emitted. Then its state (speaker cache, FIFO) is cleared and it starts
+   again after the cut.
+2. **Reset again at recovery**, when degraded_diarization ends. The reset is done on the diarizer
+   thread and does not put fusion back into degraded mode.
+3. **Fresh label numbers after every reset.** The diarizer's speakers are shifted past every label
+   used before: SPEAKER_05–08 after the first reset, SPEAKER_09–12 after the second, and so on. A
+   label is never reused for audio after a reset, so it can't join two people across a cut. Names
+   already follow the amendment-4 rules: every label after a skip is strict. The ring-overrun
+   restart also moves to fresh labels.
+4. **5 s kept after a cut** (`keep5`) instead of 1 s, so the fresh diarizer starts with some speech.
+
+**Experiment (replay, before any battery run).** As in amendment 5, plus synthetic patterns that
+follow the live dynamics for the kept length. `syn10` keeps 1 s and `syn10k5` keeps 5 s; with 5 s
+kept, cuts come more often. This matters because keep5 on a battery run's own cut times keeps the
+same cut starts and so understates how often live cuts would come.
+
+| candidate | change |
+|---|---|
+| `as-is` | current (kept as the baseline, no reset) |
+| `opt2` | items 1–4 |
+
+Patterns:
+- `batt-plugin`, `batt-turbo-off` and `batt-turbo-on`, with cut ends moved back 4 s for `opt2`;
+- `syn10` for `as-is`;
+- `syn10k5` for `opt2`.
+
+Reported per run, as in amendment 5:
+- labelled-word accuracy (global label mapping);
+- accuracy after the last cut;
+- unknown %;
+- names judged word by word;
+- additionally, the number of distinct labels shown.
+
+**Acceptance:** `opt2` passes on **every** pattern: labelled accuracy ≥ 97 %, 0 wrong names, 0
+strangers named, 0 guessed. If it fails: stop and report the table. If it passes: the three battery
+runs are repeated live (charger out at the start of `batt-plugin`, plug in at minute 10) with the
+battery gate of amendment 4 and the stop rule. Then the AC runs.
+
+**Known cost, reported, not gated:** on battery, labels renumber after every cut (about every
+25–40 s), so "Speaker 5" and "Speaker 9" may be the same person. This is shown in the README.
+
 ---
 
 # Round 1 (2026-12-05, superseded for the battery and AC rules above; kept as written)
