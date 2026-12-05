@@ -315,6 +315,7 @@ class Engine:
         # safeguard (G2b round 2): any device, live feeds only - warn, and skip ahead when far behind
         self.safeguard_on = settings.diar.enabled and _switch(getattr(settings.diar, "safeguard", "on"), True)
         self.max_backlog = int(float(getattr(settings.diar, "max_backlog_s", 10.0)) * SR)
+        self.live_read = max(SR // 10, int(settings.diar.chunk_len) * 1280)   # 0.48 s: one step
         self._cpus_at_start = sorted(cpu_topology.get_affinity() or [])   # to undo pinning later
         self._pin_gen = 0                     # bumped when the diarizer thread must re-pin itself
         # pinning + spinning follow the power source (G2b round 2): full speed only when plugged in
@@ -835,8 +836,8 @@ class Engine:
             # read in pieces of >= 100 ms; with the gate, a short piece it asked for exactly is fine
             if n < step and not final and (st.dgate is None or n < want):
                 break
-            if live:                              # at most 1 s per read: the skip check runs often
-                n = min(n, SR)
+            if live:                              # one diarizer step per read: the skip check runs often
+                n = min(n, self.live_read)
             x, actual = st.ring.read(st.diar_cursor, n)
             if actual != st.diar_cursor:          # we fell behind the ring: restart there
                 st.dropped_samples += actual - st.diar_cursor
@@ -852,7 +853,7 @@ class Engine:
             for fr in st.diar.feed(x):
                 self._emit_diar(sid, st, fr)
             worked = True
-            if st.dgate is None and not (live and st.ring.end - st.diar_cursor >= SR):
+            if st.dgate is None and not (live and st.ring.end - st.diar_cursor >= self.live_read):
                 break
         return worked
 
@@ -988,7 +989,7 @@ class Engine:
         if self.safeguard_on:
             # while behind, don't guess at max_wait: wait for real frames or a skip-ahead instead
             if backlog > fs.max_wait_ms:
-                fs.hold_guess_ms = self.max_backlog * 1000 / SR + 2000
+                fs.hold_guess_ms = self.max_backlog * 1000 / SR + 5000
             elif backlog <= 0.8 * fs.max_wait_ms:
                 fs.hold_guess_ms = None
 
@@ -1219,6 +1220,8 @@ class Engine:
         elif kind == "diar_cover":
             self.fusion.on_cover(item[1], item[2])
         elif kind == "names":
+            if not item[1].t_emit:                  # when the names changed (reports, exports)
+                item[1].t_emit = round(self.clock.seconds(), 4)
             self._to_sinks(item[1])
         elif kind == "state":
             st = self.streams.get(item[1])
