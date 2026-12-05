@@ -376,6 +376,8 @@ def ac_wer_mean() -> float | None:
             r = json.loads(f.read_text())
         except (json.JSONDecodeError, OSError):
             continue
+        if not isinstance(r, dict):              # e.g. cut-replay.json (a list of rows)
+            continue
         if r.get("round") == 2 and r.get("gate") == "ac" and r.get("variant") == "default" \
                 and r.get("clip") == "es2004a" and (r.get("wer") or {}).get("wer") is not None:
             v.append(r["wer"]["wer"])
