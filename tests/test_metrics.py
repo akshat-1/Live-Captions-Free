@@ -24,3 +24,21 @@ def test_marker_already_showing_counts_as_zero():
     ev = [act("start", 9.0, 8.9)]                              # gate still open at both onsets
     r = feedback_latency(ev, turns, to_session=lambda t: t)
     assert r["marker_already_showing"] == 2 and r["max"] == 0.0
+
+
+def test_attribution_blocks_maps_each_restart_block_one_to_one():
+    from lcf.bench.metrics import FinalWord, RefTurn, attribution, attribution_blocks
+    turns = [RefTurn(0, 10, "A"), RefTurn(10, 20, "B"), RefTurn(20, 30, "A"), RefTurn(30, 40, "B")]
+    def w(t, spk, unknown=False):
+        return FinalWord("x", t, t + 0.2, spk, "s", 0.0, unknown=unknown)
+    words = [w(1, "SPEAKER_01"), w(11, "SPEAKER_02"),             # block 0: A=01, B=02
+             w(21, "SPEAKER_06"), w(31, "SPEAKER_05"),            # block 1, after a restart: A=06, B=05
+             w(32, "SPEAKER_05"), w(33, "SPEAKER_06"),            # 06 also says one of B's words: wrong
+             w(34, "SPEAKER_??", unknown=True)]
+    plain = attribution(words, turns, lambda t: t)
+    blk = attribution_blocks(words, turns, lambda t: t)
+    assert blk["blocks"] == 2 and blk["words_unknown"] == 1 and blk["words_scored"] == 7
+    assert abs(blk["accuracy_labelled"] - 5 / 6) < 1e-9          # only the one mixed word is wrong
+    assert plain["accuracy_labelled"] < blk["accuracy_labelled"]  # one-to-one over 4 labels can't map both blocks
+    one = [x for x in words if x.speaker in ("SPEAKER_01", "SPEAKER_02")]
+    assert attribution_blocks(one, turns, lambda t: t)["accuracy_labelled"] == attribution(one, turns, lambda t: t)["accuracy_labelled"]

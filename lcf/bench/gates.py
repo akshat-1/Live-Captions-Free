@@ -345,6 +345,7 @@ def score_clip(events: list, rttm: str, start: float | None) -> dict:
     guessed = int(last[-1]["guessed"]) if last else 0
     return {"words": len(words), "guessed_words": guessed,
             "guessed_share": round(guessed / max(len(words), 1), 4), "attribution": M.attribution(words, turns, to_file),
+            "attribution_blocks": M.attribution_blocks(words, turns, to_file),
             "ttft_s": M.ttft(events, [t for t in turns_in if t.t0 >= off + 1.0], to_sess),
             "feedback_s": M.feedback_latency(events, [t for t in turns_in if t.t0 >= off + 1.0], to_sess),
             "commit_latency_s": M.commit_latency(words), **st}

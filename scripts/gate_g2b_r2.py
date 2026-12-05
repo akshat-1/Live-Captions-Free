@@ -431,10 +431,13 @@ def checks(rep: dict) -> list:
     lim = (rep["info"].get("max_backlog_s") or 10.0) * 1000 + 2000
     row("backlog_max", "diarizer backlog max", f"<= {lim:.0f} ms", bl.get("max_ms"),
         bl.get("max_ms") is not None and bl["max_ms"] <= lim, "ms")
-    accl = a.get("accuracy_labelled")
+    # amendment 7: labels renumber at every diarizer restart, so each block of labels gets its own
+    # one-to-one mapping (identical to the plain mapping when there was no restart)
+    ab = sc.get("attribution_blocks") or a
+    accl = ab.get("accuracy_labelled")
     accl = None if accl is None or accl != accl else round(accl * 100, 2)
-    row("accuracy_labelled", "word -> speaker accuracy on labelled words", ">= 97.0 %", accl,
-        accl is not None and accl >= 97.0, "%")
+    row("accuracy_labelled", f"word -> speaker accuracy on labelled words ({ab.get('blocks', 1)} label "
+        "block(s), one-to-one within each)", ">= 97.0 %", accl, accl is not None and accl >= 97.0, "%")
     row("guessed", "words with a guessed speaker", "<= 1.0 %", rep["guessed_pct"], rep["guessed_pct"] <= 1.0, "%")
     row("unknown", "words with an unknown speaker (SPEAKER_??)", "reported", rep["unknown_pct"], None, "%")
     row("wrong_names", "wrong names", "0", nm["wrong_names"], nm["wrong_names"] == 0)

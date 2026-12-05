@@ -98,6 +98,32 @@ def ref_speakers_at(turns: list[RefTurn], t0: float, t1: float) -> list[str]:
     return sorted(set(res))
 
 
+def attribution_blocks(words: list[FinalWord], turns: list[RefTurn], to_file_time, block: int = 4) -> dict:
+    """Attribution when the diarizer restarts with fresh labels (G2b amendment 6): labels come in
+    blocks of `block` (SPEAKER_01-04, 05-08, ...), one block per restart. Each block gets its own
+    best one-to-one mapping to the reference speakers; with one block this equals attribution()."""
+    def blk(label: str) -> int:
+        return (int(label[8:]) - 1) // block if label.startswith("SPEAKER_") and label[8:].isdigit() else -1
+    groups: dict[int, list] = {}
+    for w in words:
+        groups.setdefault(blk(w.speaker), []).append(w)
+    unknown = groups.pop(-1, [])
+    best = n = nk = n_unknown = 0
+    for ws in groups.values():
+        a = attribution(ws, turns, to_file_time)
+        n += a["words_scored"]
+        nk += a["words_scored"] - a["words_unknown"]
+        best += round(a["accuracy_labelled"] * (a["words_scored"] - a["words_unknown"])) \
+            if a["words_scored"] - a["words_unknown"] else 0
+    if unknown:
+        a = attribution(unknown, turns, to_file_time)
+        n += a["words_scored"]
+        n_unknown = a["words_unknown"]
+    return {"accuracy": best / n if n else float("nan"), "words_scored": n,
+            "accuracy_labelled": best / nk if nk else float("nan"), "words_unknown": n_unknown,
+            "blocks": len(groups)}
+
+
 def attribution(words: list[FinalWord], turns: list[RefTurn], to_file_time) -> dict:
     """Word-level speaker attribution accuracy with the best one-to-one hyp->ref speaker mapping."""
     single: list[tuple[str, str]] = []

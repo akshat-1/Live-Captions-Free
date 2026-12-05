@@ -850,6 +850,8 @@ class Engine:
                 worked = True
                 continue
             n = min(want, avail)
+            if not live:                          # replays: frames reach fusion in pieces; one huge
+                n = min(n, self.REPLAY_READ)      # read would outrun its 120 s speaker timeline
             capped = cap is not None and cap <= n
             if capped:
                 n = cap
@@ -873,10 +875,11 @@ class Engine:
                 self._emit_diar(sid, st, fr)
             worked = True
             if st.dgate is None and not (live and st.ring.end - st.diar_cursor >= self.live_read) \
-                    and not (final and self.forced_cuts is not None):   # experiment: cuts up to the end
+                    and not final:                # at the end: everything, in REPLAY_READ pieces
                 break
         return worked
 
+    REPLAY_READ = 10 * SR                   # largest diarizer read when not live
     SKIP_KEEP = 5 * SR                      # after a skip-ahead the diarizer goes on with the last 5 s (amendment 6)
 
     # ---- experiment hook (scripts/g2b_cut_replay.py): skip-aheads forced at fixed ring samples ----

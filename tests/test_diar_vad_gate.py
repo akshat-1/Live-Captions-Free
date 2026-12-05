@@ -339,3 +339,22 @@ def test_word_placed_before_the_skip_event_is_counted_too():
     assert fs.n_skip_overlap == 1
     fs.on_skip(11.0, 16.0)                                # not counted twice
     assert fs.n_skip_overlap == 1
+
+
+def test_replay_feeds_the_diarizer_in_bounded_pieces(monkeypatch):
+    """Max-speed replay: one huge read would hand fusion more frames at once than its 120 s speaker
+    timeline keeps, pruning frames before their words are labelled (G2b round 2, amendment 7)."""
+    monkeypatch.setattr(Engine, "REPLAY_READ", 2 * SR)
+    sizes = []
+    orig = IndexDiar.feed
+
+    def feed(self, x):
+        sizes.append(x.shape[0])
+        return orig(self, x)
+    monkeypatch.setattr(IndexDiar, "feed", feed)
+    eng, st, frames, diar = run_engine("off", diar_delay=0.002)
+    assert sizes and max(sizes) <= 2 * SR
+    rows = frame_rows(eng, st, frames)
+    assert [r[1] for r in rows] == sorted(r[1] for r in rows)
+    assert all(ring == seen for ring, seen, _ in rows)
+    assert rows[-1][1] >= st.ring.end - 2 * FRAME            # everything reached the diarizer

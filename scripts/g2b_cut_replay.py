@@ -117,6 +117,8 @@ def run(pat: str, cand: str) -> dict:
            "recover_at_file_s": round(rec, 1) if rec < total else None,
            "accuracy_labelled": round((sc["score"]["attribution"].get("accuracy_labelled") or 0) * 100, 2),
            "accuracy_labelled_own_map": label_accuracy(sc["words"]),
+           "accuracy_labelled_blocks": round((sc["score"].get("attribution_blocks", {}).get("accuracy_labelled")
+                                              or 0) * 100, 2),
            "accuracy_after_last_cut": label_accuracy(sc["words"], after=last),
            "unknown_pct": sc["unknown_pct"], "guessed_pct": sc["guessed_pct"],
            "wrong_names": nm["wrong_names"], "strangers_named": nm["strangers_named"], "unverified": nm["unverified"],
@@ -132,7 +134,8 @@ def run(pat: str, cand: str) -> dict:
 def table() -> None:
     rows = [json.loads(f.read_text()) for f in sorted(OUT.glob("cutreplay-*.json"))]
     (OUT / "cut-replay.json").write_text(json.dumps(rows, indent=1))
-    cols = ["pattern", "candidate", "cuts", "skipped_s", "accuracy_labelled", "accuracy_after_last_cut",
+    cols = ["pattern", "candidate", "cuts", "skipped_s", "accuracy_labelled", "accuracy_labelled_blocks",
+            "accuracy_labelled_own_map", "accuracy_after_last_cut",
             "unknown_pct", "guessed_pct", "wrong_names", "strangers_named", "unverified", "labels_shown"]
     L = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
     for r in rows:
