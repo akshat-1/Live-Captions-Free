@@ -516,6 +516,8 @@ class App:
         self.menu.aboutToShow.connect(lambda: (self.refresh_sources(), self.build_menu(self.menu)))
         self.tray.setContextMenu(self.menu)
         self.tray.activated.connect(lambda r: self.toggle() if r == QSystemTrayIcon.Trigger else None)
+        self.notice_action: dict | None = None       # one-click answer offered by the last notice
+        self.tray.messageClicked.connect(self.run_notice_action)
         self.tray.show()
         self.build_menu(self.menu)
         self.picker: QMenu | None = None
@@ -535,7 +537,12 @@ class App:
             self.ui(m.get("action", "toggle"))
             return
         if m.get("type") == "notice":
-            self.tray.showMessage("Live captions", m.get("text", ""), QSystemTrayIcon.Information, 5000)
+            act = m.get("action")
+            text = m.get("text", "")
+            if act:
+                self.notice_action = act
+                text += f"\nClick here (or the tray menu) to: {act.get('label', 'apply')}."
+            self.tray.showMessage("Live captions", text, QSystemTrayIcon.Information, 10000 if act else 5000)
             return
         self.panel.on_event(m)
         if self.model.on_event(m):
@@ -600,6 +607,18 @@ class App:
     def _short(text: str, n: int = 46) -> str:
         return text if len(text) <= n else text[:n - 1].rstrip() + "…"
 
+    def run_notice_action(self) -> None:
+        act, self.notice_action = self.notice_action, None
+        if not act or not act.get("op"):
+            return
+        req = {k: v for k, v in act.items() if k != "label"}
+
+        def done(r: dict) -> None:
+            if r.get("error"):
+                self.tray.showMessage("Live captions", f"Could not {act.get('label', 'do that').lower()}: "
+                                      f"{r['error']}", QSystemTrayIcon.Warning, 8000)
+        self.client.request(req, done)
+
     def build_menu(self, m: QMenu) -> None:
         m.clear()
         if not self.model.connected:
@@ -607,6 +626,10 @@ class App:
             m.addSeparator()
             m.addAction("Quit").triggered.connect(self.qapp.quit)
             return
+        if self.notice_action:
+            m.addAction(f"⚠  {self.notice_action.get('label', 'Fix')} for speaker labels").triggered.connect(
+                self.run_notice_action)
+            m.addSeparator()
         feeds = self.model.feeds
         remote = [f for f in feeds if not f.get("local")]
         mic_feed = next((f for f in feeds if f.get("local")), None)

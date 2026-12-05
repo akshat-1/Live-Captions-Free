@@ -44,43 +44,37 @@ def series(dog, values, max_wait=2000, t0=0.0):
     return fired
 
 
-def test_watchdog_fires_on_a_steady_rise_above_max_wait():
-    d = BacklogWatchdog()
-    assert series(d, [2100 + 200 * i for i in range(10)]) == [9]
+def test_watchdog_warns_within_30_s_of_falling_behind():
+    for rate in (20, 100, 330):                         # ms of backlog gained per second
+        vals = [1000 + rate * i for i in range(400)]
+        cross = next(i for i, v in enumerate(vals) if v > 2000)
+        fired = series(BacklogWatchdog(), vals)
+        assert fired and fired[0] - cross <= 30, (rate, fired[:1], cross)
 
 
-def test_watchdog_not_after_9_s():
-    assert series(BacklogWatchdog(), [2100 + 200 * i for i in range(9)]) == []
+def test_watchdog_warns_on_a_flat_backlog_above_max_wait():
+    assert series(BacklogWatchdog(), [3000] * 40) == [19]
 
 
-def test_watchdog_tolerates_one_flat_sample():
-    vals = [2100 + 200 * i for i in range(10)]
-    vals[5] = vals[4]                                   # one flat sample: 8 of 9 still rise
-    assert series(BacklogWatchdog(), vals) == [9]
-
-
-def test_watchdog_quiet_when_flat_or_recovering_or_below_max_wait():
-    assert series(BacklogWatchdog(), [3000] * 20) == []                       # high but flat
-    assert series(BacklogWatchdog(), [5000 - 100 * i for i in range(20)]) == []   # recovering
-    assert series(BacklogWatchdog(), [500 + 100 * i for i in range(12)]) == []  # rising, below 2 s
-    saw = [1000 + (900 if i % 2 else 0) for i in range(30)]                   # gated sawtooth
+def test_watchdog_quiet_on_slips_recovery_and_below_max_wait():
+    assert series(BacklogWatchdog(), [5000 - 120 * i for i in range(40)]) == []   # recovering
+    assert series(BacklogWatchdog(), [500 + 10 * i for i in range(100)]) == []    # rising, below 2 s
+    saw = [1000 + (900 if i % 2 else 0) for i in range(60)]                     # sawtooth below
     assert series(BacklogWatchdog(), saw) == []
+    slip = [1200] * 10 + [2200, 3200, 4200, 3000, 2600] + [1200] * 30           # 5 s slip
+    assert series(BacklogWatchdog(), slip) == []
+    long_slip = [1200] * 10 + [2600] * 15 + [1200] * 30                         # 15 s slip
+    assert series(BacklogWatchdog(), long_slip) == []
 
 
-def test_watchdog_ignores_a_3_s_stall_that_recovers():
-    vals = [1200] * 10 + [2200, 3200, 4200] + [1500, 1200, 1200] + [1200] * 10
-    assert series(BacklogWatchdog(), vals) == []
-
-
-def test_watchdog_clears_and_cools_down():
+def test_watchdog_force_and_cooldown():
     d = BacklogWatchdog(cooldown_s=300)
-    rise = [2100 + 200 * i for i in range(10)]
-    assert series(d, rise) == [9]
-    assert d.active
-    series(d, [3900 - 300 * i for i in range(10)], t0=10)       # recovers: warning cleared
-    assert not d.active
-    assert series(d, [2100 + 200 * i for i in range(12)], t0=20) == []   # within the cooldown
-    assert series(d, [2100 + 200 * i for i in range(12)], t0=400) != []  # after it
+    assert d.force(10.0) and d.active
+    assert not d.force(100.0)                           # within the cooldown
+    assert series(d, [3000] * 30, t0=200) == []         # still within it
+    series(d, [1000] * 5, t0=240)
+    assert not d.active                                  # below max_wait again: cleared
+    assert series(d, [3000] * 30, t0=400) != []          # after the cooldown
 
 
 class Src:
@@ -129,4 +123,10 @@ def test_live_feed_gets_pacing_with_the_switch():
                      diar_factory=lambda: IndexDiar(), vad_factory=lambda: ScheduleVAD())
         p = next(iter(eng.streams.values())).pacing
         assert p is not None                           # lag / backlog are always recorded live
-        assert (p["adapt"] is not None) is adapt and (p["dog"] is not None) is adapt
+        assert (p["adapt"] is not None) is adapt
+        assert p["dog"] is not None                    # the safeguard's warning: always on live
+    s = load_settings(diar={"safeguard": "off"}, speakers={"enabled": False},
+                      vocabulary={"enabled": False}, echo={"enabled": False})
+    eng = Engine(s, [IndexSource(total_s=1, realtime=True, pace=1.0)], [MemorySink()], asr=ASR(),
+                 diar_factory=lambda: IndexDiar(), vad_factory=lambda: ScheduleVAD())
+    assert next(iter(eng.streams.values())).pacing["dog"] is None

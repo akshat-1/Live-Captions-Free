@@ -89,6 +89,8 @@ class DiarCfg(BaseModel):
     gate_min_skip_s: float = 1.0   # shorter pauses are fed
     pin_cores: str = "auto"        # auto | on | off: keep the diarizer on performance cores (Linux)
     allow_spinning: str = "auto"   # auto (= off on the CPU) | on | off: ONNX Runtime busy-waiting
+    safeguard: str = "on"          # on | off: warn when speaker labels fall behind on a live feed and
+    max_backlog_s: float = 10.0    # ...skip ahead past this backlog (those words: unknown speaker)
 
 
 class FusionCfg(BaseModel):

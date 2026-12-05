@@ -45,6 +45,10 @@ class Cluster:
     manual: bool = False
     best: tuple | None = None                # (closest saved voice, similarity, runner-up) for reports
     misses: int = 0                          # recent fingerprints in a row that don't fit the name
+    # safeguard (G2b round 2): after the diarizer skipped ahead, names are withdrawn; a name comes
+    # back only when a fingerprint of speech after the skip clears the strict first-decision bar
+    strict: bool = False
+    held: str | None = None                  # the user-given name's voice, waiting for a match
 
 
 @dataclass
@@ -86,6 +90,10 @@ class SpeakerIdentifier:
     def on_commit(self, ev: Commit) -> None:
         if label_index(ev.speaker) is not None:
             self._put(("commit", ev))
+
+    def on_skip_ahead(self, sid: str) -> None:
+        """The diarizer skipped audio on this stream: its labels may now belong to other people."""
+        self._put(("skip_ahead", sid))
 
     def forget_stream(self, sid: str) -> None:
         self._put(("drop", sid))
@@ -145,6 +153,8 @@ class SpeakerIdentifier:
                     except Exception as e:      # report to the caller, keep running
                         done["error"] = str(e)
                     ev.set()
+                elif kind == "skip_ahead":
+                    self._withdraw(item[1])
                 elif kind == "drop":
                     st = self.streams.pop(item[1], None)
                     if st is not None:                    # kept briefly for reports (bench)
@@ -235,6 +245,27 @@ class SpeakerIdentifier:
             cl.n_emb += 1
             self._decide(ev.stream_id, cl, e)
 
+    def _withdraw(self, sid: str) -> None:
+        st = self.streams.get(sid)
+        if st is None:
+            return
+        named = False
+        for cl in st.clusters.values():
+            named = named or cl.profile_id is not None
+            if cl.manual and cl.profile_id:
+                cl.held = cl.profile_id
+            cl.profile_id, cl.score, cl.manual = None, 0.0, False
+            cl.pieces, cl.pending_s, cl.centroid, cl.n_emb, cl.misses = [], 0.0, None, 0, 0
+            cl.strict = True
+        st.waiting = []                                   # lines from before the skip: not evidence
+        self.n_withdrawals = getattr(self, "n_withdrawals", 0) + 1
+        self.history.append({"stream": sid, "label": "*", "name": None, "score": 0.0, "clean_s": 0.0,
+                             "n_emb": 0, "withdrawn": True})
+        del self.history[:-200]
+        if named:
+            log.info("[%s] diarizer skipped ahead: speaker names withdrawn until voices match again", sid)
+        self._publish(sid)
+
     DRIFT_MISSES = 2                                   # ~12 s of someone else's clean speech
 
     def _drifted(self, cl: Cluster, e: np.ndarray) -> bool:
@@ -254,8 +285,23 @@ class SpeakerIdentifier:
 
     def _decide(self, sid: str, cl: Cluster, e: np.ndarray) -> None:
         # the very first fingerprint (2 s of speech) must clear a stricter bar than later ones
-        thr = self.cfg.early_threshold if cl.n_emb <= 1 else self.cfg.threshold
+        thr = self.cfg.early_threshold if (cl.n_emb <= 1 or cl.strict) else self.cfg.threshold
         margin = self.cfg.margin
+        if cl.held is not None:                       # user-given name withdrawn by a skip-ahead
+            p = self.store.get(cl.held)
+            if p is None:
+                cl.held = None
+            elif p.centroid is not None:
+                best, s1, s2 = self.store.match(e)
+                if best is not None and best.profile_id == cl.held and s1 >= self.cfg.early_threshold \
+                        and s1 - max(s2, -1.0) >= margin:
+                    st = self.streams[sid]
+                    if not any(c is not cl and c.profile_id == cl.held for c in st.clusters.values()):
+                        cl.profile_id, cl.score, cl.manual, cl.held, cl.strict = p.profile_id, 1.0, True, None, False
+                        self.history.append({"stream": sid, "label": cl.label, "name": p.name, "score": round(s1, 3),
+                                             "clean_s": round(cl.clean_s, 2), "n_emb": cl.n_emb, "restored": True})
+                        self._publish(sid)
+                        return
         if cl.manual and cl.profile_id:
             p = self.store.get(cl.profile_id)
             # learn the named voice - unless the diarizer label clearly drifted to someone else
@@ -274,7 +320,7 @@ class SpeakerIdentifier:
         cl.best = (best.name if best else None, round(s1, 3), round(s2, 3))
         old = (cl.profile_id, round(cl.score, 2))
         if best is not None and s1 >= thr and s1 - max(s2, -1.0) >= margin:
-            cl.profile_id, cl.score = best.profile_id, s1
+            cl.profile_id, cl.score, cl.strict = best.profile_id, s1, False
             if float(np.dot(best.centroid, e)) >= thr + 0.1:   # confident: let the voice adapt
                 self.store.update(best.profile_id, e)
         elif cl.profile_id and s1 < self.cfg.threshold - 0.05:

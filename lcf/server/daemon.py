@@ -230,6 +230,8 @@ class Daemon:
             self.hub.send("ui", json.dumps({"type": "ui", "action": req.get("action", "toggle"),
                                             "arg": req.get("arg")}))
             return True
+        if op == "set_diar_device":    # {"device": "gpu"}: speaker labels to the GPU (this session)
+            return self.engine.set_diar_device(str(req.get("device", "gpu")))
         if op == "status":
             return self.status()
         if op == "name_speaker":       # {"speaker": "SPEAKER_02", "name": "Alex", "stream_id"?: ...}
@@ -306,9 +308,13 @@ class Daemon:
                                    req.get("stream_id")), "session_id": sess}
         raise ValueError(f"unknown op {op!r}")
 
-    def notice(self, text: str) -> None:
-        """A short message for the user (the overlay shows it as a notification)."""
-        self.hub.send("notice", json.dumps({"type": "notice", "text": text}))
+    def notice(self, text: str, action: dict | None = None) -> None:
+        """A short message for the user (the overlay shows it as a notification). `action`: an op
+        the user can run from the notification with one click, {"op": ..., "label": ..., ...}."""
+        m: dict = {"type": "notice", "text": text}
+        if action:
+            m["action"] = action
+        self.hub.send("notice", json.dumps(m))
 
     def _lang_name(self, code: str) -> str:
         return self.engine.s.models["asr"].get(code, {}).get("name", code)

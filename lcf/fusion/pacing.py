@@ -64,11 +64,16 @@ class AdaptiveWait:
 
 
 class BacklogWatchdog:
-    def __init__(self, n: int = 10, min_slope_ms_per_s: float = 50.0, min_rises: int = 8,
+    """Warns when speaker labels stay behind (G2b gate, round 2, amendment 2): the backlog is above
+    max_wait in at least `min_above` of the last `n` 1 s samples and is not clearly recovering
+    (slope > `recover_slope` ms/s), or the diarizer had to skip ahead (`force`). Slips shorter than
+    `min_above` seconds never warn; at most one warning per `cooldown_s`."""
+
+    def __init__(self, n: int = 25, min_above: int = 20, recover_slope: float = -50.0,
                  cooldown_s: float = 300.0) -> None:
-        self.n, self.min_slope, self.min_rises, self.cooldown = n, min_slope_ms_per_s, min_rises, cooldown_s
+        self.n, self.min_above, self.recover, self.cooldown = n, min_above, recover_slope, cooldown_s
         self._hist: deque[tuple[float, float]] = deque(maxlen=n)   # (session time, backlog ms)
-        self.active = False             # currently warning (cleared when the backlog stops rising)
+        self.active = False             # currently behind (cleared once below max_wait again)
         self._last_fire: float | None = None
         self.fired = 0
 
@@ -80,19 +85,25 @@ class BacklogWatchdog:
             return 0.0
         return float(np.polyfit(t, y, 1)[0])
 
+    def behind(self, max_wait_ms: float) -> bool:
+        pts = list(self._hist)
+        above = sum(1 for p in pts if p[1] > max_wait_ms)
+        return above >= self.min_above and self.slope(pts) > self.recover
+
     def sample(self, now: float, backlog_ms: float, max_wait_ms: float) -> bool:
         """Add a 1 s sample; True when the warning should be shown now."""
         self._hist.append((now, backlog_ms))
-        if len(self._hist) < self.n:
-            return False
-        pts = list(self._hist)
-        s = self.slope(pts)
-        if self.active and s <= 0:
+        if backlog_ms <= max_wait_ms:
             self.active = False
-        rises = sum(1 for a, b in zip(pts, pts[1:]) if b[1] > a[1])
-        falling_behind = backlog_ms > max_wait_ms and s > self.min_slope and rises >= self.min_rises
-        if not falling_behind:
+        if not self.behind(max_wait_ms):
             return False
+        return self._fire(now)
+
+    def force(self, now: float) -> bool:
+        """The diarizer skipped ahead: warn now (unless warned within the cooldown)."""
+        return self._fire(now)
+
+    def _fire(self, now: float) -> bool:
         self.active = True
         if self._last_fire is not None and now - self._last_fire < self.cooldown:
             return False

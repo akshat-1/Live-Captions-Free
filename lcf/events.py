@@ -25,6 +25,8 @@ class Word(BaseModel):
     t0: float
     t1: float
     speaker: str | None = None
+    guessed: bool | None = None   # committed words: speaker guessed at max_wait when first shown
+    unknown: bool | None = None   # committed words: the diarizer skipped this audio (SPEAKER_??)
 
 
 class Tentative(_Base):

@@ -58,6 +58,11 @@ class FinalWord:
     speaker: str
     seg_id: str
     first_commit_emit: float
+    guessed: bool = False
+    unknown: bool = False
+
+
+UNKNOWN = "SPEAKER_??"
 
 
 def final_words(events: list) -> list[FinalWord]:
@@ -76,7 +81,9 @@ def final_words(events: list) -> list[FinalWord]:
     out = []
     for sid, c in last.items():
         for i, w in enumerate(c.words):
-            out.append(FinalWord(w.w, w.t0, w.t1, c.speaker, sid, first_emit[(sid, i)]))
+            unk = bool(w.unknown)
+            out.append(FinalWord(w.w, w.t0, w.t1, UNKNOWN if unk else c.speaker, sid, first_emit[(sid, i)],
+                                 bool(w.guessed), unk))
     return sorted(out, key=lambda w: w.t0)
 
 
@@ -103,10 +110,12 @@ def attribution(words: list[FinalWord], turns: list[RefTurn], to_file_time) -> d
             n_overlap += 1
         else:
             single.append((w.speaker, refs[0]))
-    hyp = sorted({h for h, _ in single})
+    n_unknown = sum(1 for h, _ in single if h == UNKNOWN)
+    single_known = [(h, r) for h, r in single if h != UNKNOWN]   # SPEAKER_?? is never mapped
+    hyp = sorted({h for h, _ in single_known})
     ref = sorted({r for _, r in single})
     counts = {(h, r): 0 for h in hyp for r in ref}
-    for h, r in single:
+    for h, r in single_known:
         counts[(h, r)] += 1
     best, best_map = 0, {}
     # brute force is fine: <= ~6 labels on each side
@@ -123,7 +132,9 @@ def attribution(words: list[FinalWord], turns: list[RefTurn], to_file_time) -> d
             if sc > best:
                 best, best_map = sc, m
     n = len(single)
+    nk = n - n_unknown
     return {"accuracy": best / n if n else float("nan"), "words_scored": n,
+            "accuracy_labelled": best / nk if nk else float("nan"), "words_unknown": n_unknown,
             "words_in_overlap": n_overlap, "words_outside_ref_speech": n_nospk,
             "mapping": best_map, "hyp_speakers": hyp, "ref_speakers": ref}
 

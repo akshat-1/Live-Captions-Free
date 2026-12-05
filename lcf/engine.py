@@ -53,6 +53,8 @@ class StreamState:
     dgate: object | None = None        # lcf.diar.gating.DiarGate when pauses are skipped
     pending_cover: deque = field(default_factory=deque)   # (diarizer sample of a cut, skip end time)
     diar_skips: list = field(default_factory=list)       # (t0, t1) session times skipped (bounded)
+    diar_jumps: list = field(default_factory=list)       # (t0, t1) skipped ahead: diarizer fell behind
+    diar_dropped: int = 0              # samples the diarizer lost to the ring buffer (must stay 0)
     pace_q: deque = field(default_factory=deque)         # (now, staleness, lag) from the diarizer
     pacing: dict | None = None         # real-time feeds: lag / backlog series, adaptive wait, watchdog
     session: object | None = None      # current ASR utterance session
@@ -236,10 +238,11 @@ def real_time_1x(src) -> bool:
     return bool(getattr(src, "realtime", False)) and getattr(src, "pace", 0) in (0, 1, 0.0, 1.0)
 
 
-def new_pacing(fcfg, adaptive: bool) -> dict:
+def new_pacing(fcfg, adaptive: bool, watchdog: bool | None = None) -> dict:
     from lcf.fusion.pacing import AdaptiveWait, BacklogWatchdog
+    watchdog = adaptive if watchdog is None else watchdog
     return {"adapt": AdaptiveWait(fcfg.wait_after_word_ms, start_ms=fcfg.max_wait_ms) if adaptive else None,
-            "dog": BacklogWatchdog() if adaptive else None,
+            "dog": BacklogWatchdog() if watchdog else None,
             "stale": deque(maxlen=20000), "lag": deque(maxlen=20000), "backlog": deque(maxlen=20000),
             "max_wait": [], "warnings": []}
 
@@ -309,6 +312,11 @@ class Engine:
         diar_cpu = settings.diar.enabled and settings.diar.provider == "cpu"
         self.gate_on = settings.diar.enabled and _switch(settings.diar.vad_gate, diar_cpu)
         self.adaptive_on = _switch(settings.fusion.adaptive_wait, diar_cpu)
+        # safeguard (G2b round 2): any device, live feeds only - warn, and skip ahead when far behind
+        self.safeguard_on = settings.diar.enabled and _switch(getattr(settings.diar, "safeguard", "on"), True)
+        self.max_backlog = int(float(getattr(settings.diar, "max_backlog_s", 10.0)) * SR)
+        self._cpus_at_start = sorted(cpu_topology.get_affinity() or [])   # to undo pinning later
+        self._pin_gen = 0                     # bumped when the diarizer thread must re-pin itself
         self.pins = cpu_topology.plan(diar_cpu and settings.diar.process != "separate",
                                       settings.diar.pin_cores, settings.engine.pin_other_threads)
         if self.pins["diar"] or self.pins["other"]:
@@ -524,7 +532,7 @@ class Engine:
                                 tail=tail_samples(d.chunk_len, d.right_context, self.s.fusion.wait_after_word_ms),
                                 min_skip=int(d.gate_min_skip_s * SR))
         if st.diar is not None and real_time_1x(src):
-            st.pacing = new_pacing(self.s.fusion, self.adaptive_on)
+            st.pacing = new_pacing(self.s.fusion, self.adaptive_on, self.adaptive_on or self.safeguard_on)
         if local and self.s.echo.enabled:
             from lcf.echo import EchoGuard
             e = self.s.echo
@@ -751,8 +759,12 @@ class Engine:
     def _diar_loop(self) -> None:
         step = SR // 10   # read in 100 ms pieces
         cpu_topology.set_affinity(self.pins["diar"])       # performance cores (G2b); no-op when off
+        gen = self._pin_gen
         try:
             while not self._stop.is_set():
+                if gen != self._pin_gen:                    # pinning changed (power source, GPU)
+                    gen = self._pin_gen
+                    cpu_topology.set_affinity(self.pins["diar"] or self._cpus_at_start)
                 worked = False
                 with self._lock:
                     items = list(self.streams.items())
@@ -796,7 +808,10 @@ class Engine:
     def _diar_pump(self, sid: str, st: StreamState, step: int, final: bool) -> bool:
         """Feed (or, with the pause gate, skip) the stream's new audio. True if anything happened."""
         worked = False
+        live = self.safeguard_on and st.source.realtime and not final
         while not self._stop.is_set():
+            if live and self._skip_ahead(sid, st):
+                worked = True
             avail = st.ring.end - st.diar_cursor
             if st.dgate is None:
                 act, want = "feed", avail
@@ -812,9 +827,12 @@ class Engine:
             # read in pieces of >= 100 ms; with the gate, a short piece it asked for exactly is fine
             if n < step and not final and (st.dgate is None or n < want):
                 break
+            if live:                              # at most 1 s per read: the skip check runs often
+                n = min(n, SR)
             x, actual = st.ring.read(st.diar_cursor, n)
             if actual != st.diar_cursor:          # we fell behind the ring: restart there
                 st.dropped_samples += actual - st.diar_cursor
+                st.diar_dropped += actual - st.diar_cursor
                 st.diar.reset()
                 st.diar_cursor = st.diar_base = actual
                 st.diar_fed = st.diar_emitted = 0
@@ -826,14 +844,46 @@ class Engine:
             for fr in st.diar.feed(x):
                 self._emit_diar(sid, st, fr)
             worked = True
-            if st.dgate is None:
+            if st.dgate is None and not (live and st.ring.end - st.diar_cursor >= SR):
                 break
         return worked
 
-    def _diar_skip(self, sid: str, st: StreamState, n: int) -> None:
-        """Skip n samples of pause: the diarizer doesn't see them; its next sample maps after them."""
+    SKIP_KEEP = SR                          # after a skip-ahead the diarizer goes on with the last 1 s
+
+    def _skip_ahead(self, sid: str, st: StreamState) -> bool:
+        """Safeguard: the diarizer is more than max_backlog_s behind the newest audio. Jump to recent
+        audio (a cut, like a skipped pause); words in the jumped span get an unknown speaker."""
+        if st.ring.end - st.diar_front <= self.max_backlog:
+            return False
+        r = st.diar_fed % 1280                   # finish the diarizer's current 80 ms frame first
+        if r:
+            need = 1280 - r
+            if st.ring.end - st.diar_cursor < need:
+                return False
+            x, actual = st.ring.read(st.diar_cursor, need)
+            if actual != st.diar_cursor:
+                return False                     # the read loop handles (and counts) an overrun
+            st.diar_cursor += x.shape[0]
+            st.diar_fed += x.shape[0]
+            for fr in st.diar.feed(x):
+                self._emit_diar(sid, st, fr)
+        n = st.ring.end - self.SKIP_KEEP - st.diar_cursor
+        if n <= 0:
+            return False
+        self._diar_skip(sid, st, n, kind="behind")
+        log.warning("[%s] speaker labels %.1f s behind: diarizer skipped ahead %.1f s", sid,
+                    (st.ring.end - st.diar_front + n) / SR, n / SR)
+        if self.speakers is not None:
+            self.speakers.on_skip_ahead(sid)
+        self._put(("diar_behind", sid))
+        return True
+
+    def _diar_skip(self, sid: str, st: StreamState, n: int, kind: str = "pause") -> None:
+        """Skip n samples (a pause, or - safeguard - audio the diarizer is too far behind on): the
+        diarizer doesn't see them; its next sample maps after them."""
         c = st.diar_cursor
-        st.dgate.skipped(c, n)
+        if kind == "pause":
+            st.dgate.skipped(c, n)
         st.diar_cursor = c + n
         if st.diar_segments[-1][0] == st.diar_fed:
             st.diar_segments[-1] = (st.diar_fed, c + n)
@@ -841,10 +891,11 @@ class Engine:
             st.diar_segments.append((st.diar_fed, c + n))
         st.diar_front = max(st.diar_front, c + n)
         t0, t1 = st.timeline.time_of(c), st.timeline.time_of(c + n)
-        st.diar_skips.append((t0, t1))
-        if len(st.diar_skips) > 5000:
-            del st.diar_skips[:1000]
-        self._put(("diar_skip", sid, t0, t1))
+        skips = st.diar_skips if kind == "pause" else st.diar_jumps
+        skips.append((t0, t1))
+        if len(skips) > 5000:
+            del skips[:1000]
+        self._put(("diar_skip", sid, t0, t1, kind))
         # fusion may treat the pause as covered once the frames before the cut are out
         st.pending_cover.append((st.diar_fed, t1))
         self._release_covers(sid, st)
@@ -925,15 +976,75 @@ class Engine:
                 fs.max_wait_ms = v
                 p["max_wait"].append((round(now, 2), v))
         if p["dog"] is not None and p["dog"].sample(now, backlog, fs.max_wait_ms):
-            p["warnings"].append(round(now, 2))
-            self._notice("Speaker labels are falling behind on this CPU (the diarizer is slower than "
-                         "the audio). For faster labels use the gpu profile (--profile gpu).")
+            self._behind_warning(st, now)
+        if self.safeguard_on:
+            # while behind, don't guess at max_wait: wait for real frames or a skip-ahead instead
+            if backlog > fs.max_wait_ms:
+                fs.hold_guess_ms = self.max_backlog * 1000 / SR + 2000
+            elif backlog <= 0.8 * fs.max_wait_ms:
+                fs.hold_guess_ms = None
 
-    def _notice(self, text: str) -> None:
+    # ---- moving the diarizer's model between devices --------------------------------------------
+    def _diarizers(self) -> list:
+        with self._lock:
+            ds = [st.diar for st in self.streams.values() if st.diar is not None] + list(self._diar_pool)
+        return list({id(d): d for d in ds}.values())
+
+    def set_diar_device(self, device: str) -> dict:
+        """Move speaker labels (the diarizer's model) to the GPU while captions keep running: the
+        one-click answer to "speaker labels are falling behind". Who is who carries over (only the
+        model session changes). For this session only; `--profile gpu` makes it permanent."""
+        if device != "gpu":
+            raise ValueError("only device 'gpu' is supported")
+        ds = self._diarizers()
+        if not ds or not all(hasattr(d, "new_session") for d in ds):
+            raise ValueError("the diarizer runs in its own process here: restart with --profile gpu")
+        if all(getattr(d, "provider_in_use", "") == "CUDAExecutionProvider" for d in ds):
+            return {"device": "gpu", "changed": False}
+        info = gpu_free_mb()
+        if info is not None and info[0] < DIAR_GPU_MB:
+            who = f" (in use by {', '.join(info[1])})" if info[1] else ""
+            raise ValueError(f"only {info[0]:.0f} MB GPU memory free, need ~{DIAR_GPU_MB} MB{who}")
+
+        def work():
+            try:
+                bundles = [(d, d.new_session("cuda")) for d in ds]
+                if any(b[2] != "CUDAExecutionProvider" for _, b in bundles):
+                    self._notice("Could not move speaker labels to the GPU here; restart with --profile gpu.")
+                    return
+                for d, b in bundles:
+                    d.install(b)
+                self.s.diar.provider = "cuda"           # diarizers made later (new feeds) too
+                self.s.runtime.profile = "gpu"
+                self.pins = {**self.pins, "diar": None}
+                self._pin_gen += 1
+                self._notice("Speaker labels now run on the GPU (this session; start with --profile gpu "
+                             "to keep it).")
+            except Exception as e:
+                log.exception("moving the diarizer to the GPU failed")
+                self._notice(f"Could not move speaker labels to the GPU: {_short(e)}")
+        threading.Thread(target=work, name="diar-move", daemon=True).start()
+        return {"device": "gpu", "changed": True}
+
+    def _behind_warning(self, st: StreamState, now: float) -> None:
+        st.pacing["warnings"].append(round(now, 2))
+        on_gpu = getattr(st.diar, "provider_in_use", "") == "CUDAExecutionProvider"
+        if on_gpu:
+            self._notice("Speaker labels are falling behind (the GPU is busy). Some lines may show an "
+                         "unknown speaker until it catches up.")
+        else:
+            self._notice("Speaker labels are falling behind on this CPU (the diarizer is slower than "
+                         "the audio; on battery the CPU runs slower). Switch speaker labels to the GPU?",
+                         action={"op": "set_diar_device", "device": "gpu", "label": "Use the GPU"})
+
+    def _notice(self, text: str, action: dict | None = None) -> None:
         log.warning("%s", text)
         if self.on_notice is not None:
             try:
-                self.on_notice(text)
+                if action is not None:
+                    self.on_notice(text, action)
+                else:
+                    self.on_notice(text)
             except Exception:
                 log.exception("notice callback failed")
         else:
@@ -978,6 +1089,10 @@ class Engine:
             if st.pacing["backlog"]:
                 detail["diar_backlog_ms"] = st.pacing["backlog"][-1][1]
             detail["diar_backlog_warnings"] = len(st.pacing["warnings"])
+        if st.diar_jumps:
+            detail.update(diar_jumps=len(st.diar_jumps), diar_jumped_s=round(sum(b - a for a, b in st.diar_jumps), 2))
+        if st.diar_dropped:
+            detail["diar_dropped_blocks"] = st.diar_dropped // 320
         state = st.state if st.state in ("starting", "attached", "detached", "paused", "stopped") else "attached"
         if st.paused:
             state = "paused"
@@ -1047,7 +1162,13 @@ class Engine:
             if self.speakers is not None:
                 self.speakers.on_diar(sid, frames)
         elif kind == "diar_skip":
-            self.fusion.on_skip(item[1], item[2], item[3])
+            self.fusion.on_skip(item[1], item[2], item[3], item[4] if len(item) > 4 else "pause")
+        elif kind == "diar_behind":
+            st = self.streams.get(item[1])
+            if st is not None and st.pacing is not None and st.pacing["dog"] is not None:
+                now = self.clock.seconds()
+                if st.pacing["dog"].force(now):
+                    self._behind_warning(st, now)
         elif kind == "diar_cover":
             self.fusion.on_cover(item[1], item[2])
         elif kind == "names":

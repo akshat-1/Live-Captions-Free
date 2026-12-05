@@ -139,38 +139,11 @@ class StreamingSortformer:
                  right_context: int = 7, fifo_len: int = 188, spkcache_len: int = 188,
                  spkcache_update_period: int = 144, gpu_mem_limit_mb: int = 1024,
                  num_threads: int = 2, allow_spinning: bool | None = None) -> None:
-        import onnxruntime as ort
-
-        so = ort.SessionOptions()
-        so.log_severity_level = 3
-        so.intra_op_num_threads = num_threads
-        if allow_spinning is not None:          # None = ONNX Runtime's default (spinning on)
-            so.add_session_config_entry("session.intra_op.allow_spinning", "1" if allow_spinning else "0")
-        self.allow_spinning = allow_spinning
-        providers: list = ["CPUExecutionProvider"]
-        from lcf import cuda_libs
-        if provider.startswith("openvino"):     # experiment (G2b): "openvino:CPU" | "openvino:GPU"
-            dev = provider.split(":", 1)[1] if ":" in provider else "CPU"
-            providers.insert(0, ("OpenVINOExecutionProvider", {"device_type": dev}))
-        if provider == "cuda" and not cuda_libs.claim_cuda("ort"):
-            log.warning("diarizer on the CPU: sherpa-onnx already uses CUDA in this process")
-            provider = "cpu"
-        if provider == "cuda":
-            so.add_session_config_entry("session.use_device_allocator_for_initializers", "1")
-            providers.insert(0, ("CUDAExecutionProvider", {
-                "arena_extend_strategy": "kSameAsRequested",
-                "gpu_mem_limit": int(gpu_mem_limit_mb) * 1024 * 1024,
-                "cudnn_conv_algo_search": "HEURISTIC",
-            }))
-        self.sess = ort.InferenceSession(model_path, so, providers=providers)
-        self.provider_in_use = self.sess.get_providers()[0]
-        # The FIFO / speaker cache grow step by step, so every run has new tensor shapes and the CUDA
-        # arena keeps all the odd-sized blocks: the larger cache setting grew to 3.25 GB this way.
-        # Releasing the arena after each run keeps it small at no measurable speed cost
-        # (measured 2026-12-01: same 114 ms/step; fits a 768 MB cap instead of > 2 GB).
-        self._run_opts = ort.RunOptions()
-        if self.provider_in_use == "CUDAExecutionProvider":
-            self._run_opts.add_run_config_entry("memory.enable_memory_arena_shrinkage", "gpu:0")
+        self.model_path, self.gpu_mem_limit_mb, self.num_threads = model_path, gpu_mem_limit_mb, num_threads
+        self.sess, self._run_opts, self.provider_in_use, self.allow_spinning = \
+            self.new_session(provider, num_threads, allow_spinning)
+        self._next: tuple | None = None          # a session to switch to before the next step
+        self.switches: list[tuple] = []          # (step index, provider, spinning) of each switch
         outs = {o.name for o in self.sess.get_outputs()}
         if "spkcache_fifo_chunk_preds" not in outs:
             raise ValueError("expected a Sortformer v2.x streaming export (spkcache_fifo_chunk_preds)")
@@ -186,6 +159,51 @@ class StreamingSortformer:
         self.mel = MelFrontend()
         self.step_ms: list[float] = []
         self.reset()
+
+    def new_session(self, provider: str, num_threads: int | None = None,
+                    allow_spinning: bool | None = None) -> tuple:
+        """Build an ONNX Runtime session for this model: (session, run options, provider in use,
+        spinning). The streaming state (speaker cache, FIFO, features) lives in this object, not in
+        the session, so a session can be swapped mid-stream with `install` (power source changed,
+        or speaker labels moved to the GPU) without losing who is who. Thread affinity: ONNX
+        Runtime's workers copy the mask of the thread calling this."""
+        import onnxruntime as ort
+
+        num_threads = self.num_threads if num_threads is None else num_threads
+        so = ort.SessionOptions()
+        so.log_severity_level = 3
+        so.intra_op_num_threads = num_threads
+        if allow_spinning is not None:          # None = ONNX Runtime's default (spinning on)
+            so.add_session_config_entry("session.intra_op.allow_spinning", "1" if allow_spinning else "0")
+        providers: list = ["CPUExecutionProvider"]
+        from lcf import cuda_libs
+        if provider.startswith("openvino"):     # experiment (G2b): "openvino:CPU" | "openvino:GPU"
+            dev = provider.split(":", 1)[1] if ":" in provider else "CPU"
+            providers.insert(0, ("OpenVINOExecutionProvider", {"device_type": dev}))
+        if provider == "cuda" and not cuda_libs.claim_cuda("ort"):
+            log.warning("diarizer on the CPU: sherpa-onnx already uses CUDA in this process")
+            provider = "cpu"
+        if provider == "cuda":
+            so.add_session_config_entry("session.use_device_allocator_for_initializers", "1")
+            providers.insert(0, ("CUDAExecutionProvider", {
+                "arena_extend_strategy": "kSameAsRequested",
+                "gpu_mem_limit": int(self.gpu_mem_limit_mb) * 1024 * 1024,
+                "cudnn_conv_algo_search": "HEURISTIC",
+            }))
+        sess = ort.InferenceSession(self.model_path, so, providers=providers)
+        in_use = sess.get_providers()[0]
+        # The FIFO / speaker cache grow step by step, so every run has new tensor shapes and the CUDA
+        # arena keeps all the odd-sized blocks: the larger cache setting grew to 3.25 GB this way.
+        # Releasing the arena after each run keeps it small at no measurable speed cost
+        # (measured 2026-12-01: same 114 ms/step; fits a 768 MB cap instead of > 2 GB).
+        run_opts = ort.RunOptions()
+        if in_use == "CUDAExecutionProvider":
+            run_opts.add_run_config_entry("memory.enable_memory_arena_shrinkage", "gpu:0")
+        return sess, run_opts, in_use, allow_spinning
+
+    def install(self, bundle: tuple) -> None:
+        """Use this session (from new_session) from the next step on; thread-safe."""
+        self._next = bundle
 
     # ---- public --------------------------------------------------------------------------------
     def reset(self) -> None:
@@ -241,6 +259,10 @@ class StreamingSortformer:
 
     def _step(self, chunk_feat: np.ndarray, current_len: int) -> np.ndarray:
         import time
+        nxt, self._next = self._next, None
+        if nxt is not None:                  # between two steps: the state carries over
+            self.sess, self._run_opts, self.provider_in_use, self.allow_spinning = nxt
+            self.switches.append((len(self.step_ms), self.provider_in_use, self.allow_spinning))
         spk_n, fifo_n = self.spkcache.shape[0], self.fifo.shape[0]
         t = time.perf_counter()
         preds_all, embs, _ = self.sess.run(None, {

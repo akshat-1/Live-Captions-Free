@@ -28,6 +28,7 @@ from lcf.events import Activity, Commit, Relabel, Tentative, Word
 from lcf.fusion.aligner import SpeakerTimeline, WordSpeaker, speaker_label
 from lcf.interfaces import AsrUpdate, AsrWord, DiarFrames
 
+UNKNOWN = speaker_label(None)   # "SPEAKER_??"
 MAX_SEGMENT_S = 10.0          # break long monologues into readable lines (at punctuation if possible)
 GUESS_RECHECK_S = 60.0        # lines with guessed speakers stay correctable this long (audio time)
 MAX_RECENT_SEGMENTS = 400
@@ -58,6 +59,8 @@ class _Placed:
     guessed: bool
     overlap: bool = False
     in_skip: bool = False       # the word overlaps audio the diarizer skipped (G2b gate)
+    unknown: bool = False       # the diarizer skipped ahead over this word (safeguard): SPEAKER_??
+    was_guessed: bool = False   # shown with a guessed speaker (stays True after a recheck)
 
 
 @dataclass
@@ -114,6 +117,9 @@ class FusionStream:
         self.now = 0.0
         self.max_wait_ms = cfg.max_wait_ms      # the engine adapts this for live CPU-diarizer feeds
         self.skips: deque[tuple[float, float]] = deque(maxlen=2000)   # pauses the diarizer skipped
+        self.jumps: deque[tuple[float, float]] = deque(maxlen=2000)   # audio it skipped ahead over
+        self.hold_guess_ms: float | None = None  # safeguard: while behind, guess only after this
+        self.n_unknown = 0                      # words committed as SPEAKER_?? (skipped ahead)
         # stats
         self.n_words_committed = 0
         self.n_guessed = 0
@@ -140,14 +146,39 @@ class FusionStream:
         if self.timeline is not None:
             self.timeline.add(frames)
 
-    def on_skip(self, t0: float, t1: float) -> None:
-        """The diarizer skipped [t0, t1) as a pause. Words already placed there are counted now,
-        later ones when placed (the gate should make this impossible; the count proves it)."""
+    def on_skip(self, t0: float, t1: float, kind: str = "pause") -> None:
+        """The diarizer skipped [t0, t1): a pause (gate) or, kind "behind", audio it was too far
+        behind on (safeguard). Pause skips: words already placed there are counted now, later ones
+        when placed (the gate should make this impossible; the count proves it). Behind skips: words
+        there get SPEAKER_??, including any already shown with a guess."""
+        if kind == "behind":
+            self.jumps.append((t0, t1))
+            for seg in list(self.recent) + ([self.cur] if self.cur else []):
+                hit = [p for p in seg.words if not p.unknown and p.guessed and self._overlaps_jump(p.pw)]
+                for p in hit:
+                    self._make_unknown(p)
+                if hit and seg.speaker_emitted is not None:
+                    self._emit_commit(seg, force=True)
+            if self.cand is not None:
+                for p in self.cand.items:
+                    if not p.unknown and p.guessed and self._overlaps_jump(p.pw):
+                        self._make_unknown(p)
+            return
         self.skips.append((t0, t1))
         segs = list(self.recent) + ([self.cur] if self.cur else [])
         items = [p for sg in segs for p in sg.words] + (self.cand.items if self.cand else [])
         for p in items:
             self._check_skip(p, [(t0, t1)])
+
+    def _overlaps_jump(self, pw: _PWord) -> bool:
+        w0, w1 = pw.w.t0, pw.w.t1
+        return any(a < w1 and b > w0 for a, b in self.jumps)
+
+    def _make_unknown(self, p: _Placed) -> None:
+        if p.guessed:
+            p.guessed = False
+        p.unknown, p.spk, p.conf = True, UNKNOWN, 0.0
+        self.n_unknown += 1
 
     def on_cover(self, t: float) -> None:
         """Speaker evidence is complete up to t (a skipped pause, once the frames before it are out)."""
@@ -182,6 +213,7 @@ class FusionStream:
         self.now = max(self.now, now)
         wait = self.cfg.wait_after_word_ms / 1000
         max_wait = self.max_wait_ms / 1000
+        guess_after = max(max_wait, (self.hold_guess_ms or 0) / 1000)
         ref_now = self._ref_now()
         while self.pending:
             pw = self.pending[0]
@@ -189,10 +221,17 @@ class FusionStream:
                 self._place(pw, None, 1.0, guessed=False)
             else:
                 covered = self.timeline.covered_until
+                if self.jumps and self._overlaps_jump(pw):
+                    # skipped ahead: no speaker evidence exists for this word - never guess it
+                    if covered >= pw.w.t1 or (self.allow_guess and self.now - pw.w.t1 >= guess_after):
+                        self._place_unknown(pw)
+                        self.pending.popleft()
+                        continue
+                    break
                 if covered >= pw.w.t1 + wait or (covered >= pw.w.t1 and self._utt_done(pw.utt_id)):
                     ws = self.timeline.word_speaker(pw.w.t0, pw.w.t1)
                     self._place(pw, ws.speaker, ws.conf, guessed=False, overlap=ws.overlap)
-                elif self.allow_guess and self.now - pw.w.t1 >= max_wait:
+                elif self.allow_guess and self.now - pw.w.t1 >= guess_after:
                     ws = self.timeline.word_speaker(pw.w.t0, pw.w.t1)
                     self._place(pw, ws.speaker, ws.conf * 0.5, guessed=True, overlap=ws.overlap)
                 else:
@@ -233,14 +272,14 @@ class FusionStream:
             conf = min(conf, 0.3)
         if guessed:
             self.n_guessed += 1
-        item = _Placed(pw, spk, conf, guessed, overlap)
+        item = _Placed(pw, spk, conf, guessed, overlap, was_guessed=guessed)
         if self.skips:
             self._check_skip(item, [sk for sk in self.skips if sk[1] > pw.w.t0 and sk[0] < pw.w.t1])
         gap = pw.w.t0 - self.last_t1 if self.last_t1 is not None else float("inf")
         self.last_t1 = max(self.last_t1 or pw.w.t1, pw.w.t1)
         seg_gap = self.cfg.segment_gap_ms / 1000
 
-        if self.cur is None or gap > seg_gap:
+        if self.cur is None or gap > seg_gap or self.cur.speaker == UNKNOWN:
             if self.cand is not None:
                 self._resolve_cand()
             self._close_cur()
@@ -264,6 +303,22 @@ class FusionStream:
         self.cand.items.append(item)
         if self.cand.duration >= self.cfg.hysteresis_ms / 1000:
             self._switch_to_cand()
+
+    def _place_unknown(self, pw: _PWord) -> None:
+        """A word the diarizer skipped ahead over: its own SPEAKER_?? line, never folded into a
+        neighbour's line by the anti-flicker logic."""
+        item = _Placed(pw, UNKNOWN, 0.0, False, unknown=True)
+        self.n_unknown += 1
+        if self.cand is not None:
+            self._resolve_cand()
+        gap = pw.w.t0 - self.last_t1 if self.last_t1 is not None else float("inf")
+        self.last_t1 = max(self.last_t1 or pw.w.t1, pw.w.t1)
+        if self.cur is not None and self.cur.speaker == UNKNOWN and gap <= self.cfg.segment_gap_ms / 1000:
+            self._append([item])
+            self._maybe_split_long()
+            return
+        self._close_cur()
+        self._open(UNKNOWN, [item])
 
     def _resolve_cand(self) -> None:
         c = self.cand
@@ -344,21 +399,26 @@ class FusionStream:
                 continue
             weight: dict[str, float] = {}
             for p in seg.words:
+                if p.unknown:
+                    continue
                 weight[p.spk] = weight.get(p.spk, 0.0) + (p.pw.w.t1 - p.pw.w.t0) * max(p.conf, 0.05)
+            if not weight:
+                continue
             majority = max(weight, key=weight.get)
             if majority != seg.speaker and weight[majority] > 0.6 * sum(weight.values()):
                 old = seg.speaker
                 seg.speaker = majority
                 for p in seg.words:
-                    p.spk = majority
+                    if not p.unknown:
+                        p.spk = majority
                 self.n_relabels += 1
                 if seg.speaker_emitted is not None:
                     seg.speaker_emitted = majority
                     self.emit(Relabel(seg_ids=[seg.seg_id], old_speaker=old, new_speaker=majority))
 
     # ---- output -------------------------------------------------------------------------
-    def _emit_commit(self, seg: _Segment) -> None:
-        if len(seg.words) == seg.n_emitted and seg.speaker_emitted == seg.speaker:
+    def _emit_commit(self, seg: _Segment, force: bool = False) -> None:
+        if len(seg.words) == seg.n_emitted and seg.speaker_emitted == seg.speaker and not force:
             return
         seg.n_emitted = len(seg.words)
         seg.speaker_emitted = seg.speaker
@@ -367,8 +427,9 @@ class FusionStream:
             stream_id=self.stream_id, seg_id=seg.seg_id, speaker=seg.speaker,
             speaker_conf=round(sum(confs) / len(confs), 3),
             text=" ".join(p.pw.w.w for p in seg.words),
-            words=[Word(w=p.pw.w.w, t0=round(p.pw.w.t0, 3), t1=round(p.pw.w.t1, 3), speaker=seg.speaker)
-                   for p in seg.words],
+            words=[Word(w=p.pw.w.w, t0=round(p.pw.w.t0, 3), t1=round(p.pw.w.t1, 3),
+                        speaker=UNKNOWN if p.unknown else seg.speaker,
+                        guessed=p.was_guessed, unknown=p.unknown) for p in seg.words],
             t0=round(seg.t0, 3), t1=round(seg.t1, 3), utt_id=seg.words[-1].pw.utt_id,
         ))
 
@@ -426,9 +487,9 @@ class Fusion:
     def on_diar(self, stream_id: str, frames: DiarFrames) -> None:
         self.stream(stream_id).on_diar(frames)
 
-    def on_skip(self, stream_id: str, t0: float, t1: float) -> None:
+    def on_skip(self, stream_id: str, t0: float, t1: float, kind: str = "pause") -> None:
         if stream_id in self.streams:
-            self.streams[stream_id].on_skip(t0, t1)
+            self.streams[stream_id].on_skip(t0, t1, kind)
 
     def on_cover(self, stream_id: str, t: float) -> None:
         if stream_id in self.streams:
