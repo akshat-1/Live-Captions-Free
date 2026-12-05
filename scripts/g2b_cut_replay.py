@@ -12,7 +12,8 @@ Patterns: batt-turbo-off, batt-turbo-on, batt-plugin, syn10, syn20 (max_backlog_
 syn10k5 (max_backlog_s 10, 5 s kept: cuts come more often).
 Candidates (amendment 5): as-is (1 s kept, no reset), keep5 (5 s kept), reset (diarizer cleared at
 recovery). Amendment 6: opt2 (diarizer restarted with fresh labels at every cut and at recovery, 5 s
-kept). Since amendment 6 the engine restarts by default; as-is / keep5 switch that off.
+kept). Amendment 8: keep5 (5 s kept, no restart at cuts, one restart at recovery) is the engine
+default; the conditions below are fixed in docs/manual/G2b-gate.md before the run.
 """
 from __future__ import annotations
 
@@ -94,6 +95,48 @@ def label_accuracy(words, after: float | None = None) -> float | None:
     return round(100 * sum(m[w[3]] == refs[(w[1], w[2])] for w in sel) / len(sel), 2) if sel else None
 
 
+def names_in_limited(ev, cuts, recover_at) -> list[dict]:
+    """Amendment 8, condition 5: SpeakerNames events carrying a name, emitted while the audio position
+    is in [first cut start, recovery or end of file). The audio position at emission is the end of
+    the latest committed word before the event, in file seconds (t_emit is the wall clock in a
+    max-speed replay)."""
+    from lcf.events import Commit, SpeakerNames
+    if not cuts:
+        return []
+    t0 = M.audio_t0(ev)
+    end = recover_at if recover_at is not None else float("inf")
+    pos, out = 0.0, []
+    for e in ev:
+        if isinstance(e, Commit) and e.words:
+            pos = max(pos, max(w.t1 for w in e.words) - t0)
+        elif isinstance(e, SpeakerNames) and e.names and cuts[0][0] <= pos < end:
+            out.append({"audio_s": round(pos, 1), "names": {k: v.name for k, v in e.names.items()}})
+    return out
+
+
+# Amendment 8, fixed before the keep5 run: bars from the as-is rows at 4affee1.
+A8_ACC = {"batt-plugin": 97.42, "batt-turbo-off": 98.18, "batt-turbo-on": 98.31, "syn10k5": 98.21}
+A8_UNKNOWN = {"batt-plugin": 7.681, "batt-turbo-off": 20.831, "batt-turbo-on": 23.03}
+
+
+def a8_verdict(r: dict) -> str:
+    if r.get("candidate") != "keep5" or r.get("pattern") not in A8_ACC:
+        return ""
+    why = []
+    acc = r.get("accuracy_labelled_blocks") or 0
+    if acc < 97.0:
+        why.append("acc<97")
+    if acc < A8_ACC[r["pattern"]]:
+        why.append(f"acc<{A8_ACC[r['pattern']]}")
+    if r["pattern"] in A8_UNKNOWN and r["unknown_pct"] > A8_UNKNOWN[r["pattern"]]:
+        why.append(f"unknown>{A8_UNKNOWN[r['pattern']]}")
+    if r["wrong_names"] or r["strangers_named"] or r["guessed_pct"]:
+        why.append("wrong/stranger/guessed")
+    if r.get("names_in_limited_mode") is None or r["names_in_limited_mode"]:
+        why.append("name in limited mode")
+    return "PASS" if not why else "FAIL: " + ", ".join(why)
+
+
 def run(pat: str, cand: str) -> dict:
     from lcf.engine import Engine
     cuts = pattern(pat) if pat.startswith("syn") else apply(pattern(pat), cand)
@@ -102,14 +145,15 @@ def run(pat: str, cand: str) -> dict:
     total = 1049.0
     Engine.forced_cuts = {"cuts": [(int(a * SR), int(b * SR)) for a, b in cuts],
                           "recover_at": int(rec * SR) if rec < total else None}
+    defaults = Engine.RESET_ON_JUMP, Engine.RESET_ON_RECOVERY
     Engine.RESET_ON_JUMP = cand == "opt2"
-    Engine.RESET_ON_RECOVERY = cand in ("opt2", "reset")
+    Engine.RESET_ON_RECOVERY = cand in ("opt2", "reset", "keep5")
     s = G.settings_r2("default", [])
     name = f"cutreplay-{pat}-{cand}"
     log = OUT / f"{name}-clip.jsonl"
     ev, info = gates.run_engine_on_file(s, str(WAV), str(log), 0.0, None, None)
     Engine.forced_cuts = None
-    Engine.RESET_ON_JUMP = Engine.RESET_ON_RECOVERY = True
+    Engine.RESET_ON_JUMP, Engine.RESET_ON_RECOVERY = defaults
     sc = G.score(ev, str(RTTM), info, "es2004a")
     g = info.get("g2b", {})
     nm = sc["names"]
@@ -123,6 +167,9 @@ def run(pat: str, cand: str) -> dict:
            "unknown_pct": sc["unknown_pct"], "guessed_pct": sc["guessed_pct"],
            "wrong_names": nm["wrong_names"], "strangers_named": nm["strangers_named"], "unverified": nm["unverified"],
            "names": [{k: x[k] for k in ("label", "name", "at_s", "words_under", "wrong")} for x in nm["shown"]],
+           "first_cut_file_s": cuts[0][0] if cuts else None,
+           "names_in_limited_mode": len(lim := names_in_limited(ev, cuts, rec if rec < total else None)),
+           "names_in_limited_mode_events": lim,
            "labels_shown": len({w[3] for w in sc["words"] if not w[5] and w[3] != M.UNKNOWN}),
            "diar_jumps_engine": len(g.get("jumps", [])), "errors": info.get("errors"),
            "diar_step_ms_p50": info.get("diar_step_ms_p50")}
@@ -133,10 +180,19 @@ def run(pat: str, cand: str) -> dict:
 
 def table() -> None:
     rows = [json.loads(f.read_text()) for f in sorted(OUT.glob("cutreplay-*.json"))]
+    for r in rows:
+        clip = OUT / f"cutreplay-{r['pattern']}-{r['candidate']}-clip.jsonl"
+        if "names_in_limited_mode" not in r and clip.exists():
+            cuts = pattern(r["pattern"]) if r["pattern"].startswith("syn") else apply(pattern(r["pattern"]),
+                                                                                      r["candidate"])
+            lim = names_in_limited(M.load_events(str(clip)), cuts, r.get("recover_at_file_s"))
+            r["names_in_limited_mode"], r["names_in_limited_mode_events"] = len(lim), lim
+        r["a8"] = a8_verdict(r)
     (OUT / "cut-replay.json").write_text(json.dumps(rows, indent=1))
     cols = ["pattern", "candidate", "cuts", "skipped_s", "accuracy_labelled", "accuracy_labelled_blocks",
             "accuracy_labelled_own_map", "accuracy_after_last_cut",
-            "unknown_pct", "guessed_pct", "wrong_names", "strangers_named", "unverified", "labels_shown", "note"]
+            "unknown_pct", "guessed_pct", "wrong_names", "strangers_named", "unverified", "names_in_limited_mode",
+            "labels_shown", "a8", "note"]
     L = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
     for r in rows:
         L.append("| " + " | ".join(str(r.get(c)) for c in cols) + " |")

@@ -362,11 +362,8 @@ by this; only the speaker labels are. This is what happens:
    skips to recent audio, keeping the last 5 s. Words in the skipped audio are shown as
    `SPEAKER_??`. No audio or captions are lost; only those words go without a speaker.
 
-   At each skip-ahead the speaker model also **restarts**: it finishes the audio it has, forgets
-   the voices it was tracking, and continues with **new label numbers**. Labels 1–4 become 5–8,
-   then 9–12, and so on. A label therefore never joins two people across a skip, but one person can
-   appear under several numbers (for example "Speaker 2" and later "Speaker 6"). Without the restart,
-   a model that skipped many times could merge two people under one label.
+   The speaker model keeps its label numbers across a skip-ahead. Because a label that comes back
+   after a skip could belong to someone else, names are switched off while this happens (next step).
 4. **Limited labels mode** (`degraded_diarization` in the status). From the first skip-ahead:
    - saved names are switched off for new lines. Lines already shown keep their names;
    - a label that comes back after a skip is never assumed to be the same person (and so never
@@ -386,14 +383,15 @@ by this; only the speaker labels are. This is what happens:
 
 **What it looks like on the test laptop** (i5-13420H, battery, ES2004a meeting in real time):
 - the speaker model runs at about 0.6 s per 0.48 s of audio;
-- it skips ahead about every 35 s, so label numbers change that often;
+- it skips ahead about every 35 s;
 - about a quarter of the words show `SPEAKER_??`, no names are shown, and no words are lost;
 - labelled words were 99.0–99.2 % correct in the battery runs.
 
 Plug in, or use the `gpu` profile, for full labels and names.
 
-When limited labels mode ends, the speaker model restarts once more (no audio skipped). From then
-on labels are stable again, and names come back under the rule above.
+When limited labels mode ends, the speaker model restarts once (no audio skipped) and continues with
+new label numbers (5–8). From then on labels are stable again, and names come back under the rule
+above.
 
 | Section | What it controls |
 |---|---|

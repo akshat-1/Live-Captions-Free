@@ -880,12 +880,12 @@ class Engine:
         return worked
 
     REPLAY_READ = 10 * SR                   # largest diarizer read when not live
-    SKIP_KEEP = 5 * SR                      # after a skip-ahead the diarizer goes on with the last 5 s (amendment 6)
+    SKIP_KEEP = 5 * SR                      # after a skip-ahead the diarizer goes on with the last 5 s (amendment 8)
 
     # ---- experiment hook (scripts/g2b_cut_replay.py): skip-aheads forced at fixed ring samples ----
     forced_cuts: dict | None = None         # {"cuts": [(a, b), ...], "recover_at": sample|None}
-    RESET_ON_JUMP = True                    # amendment 6: restart the diarizer at every skip-ahead...
-    RESET_ON_RECOVERY = True                # ...and when degraded_diarization ends
+    RESET_ON_JUMP = False                   # amendment 8: no restart at a skip-ahead (amendment 6's opt2 failed)
+    RESET_ON_RECOVERY = True                # restart with fresh labels when degraded_diarization ends
 
     def _forced_cut(self, sid: str, st: StreamState):
         """None/int: read on (at most int samples); "wait": the cut's end hasn't arrived; "skipped"."""
@@ -949,7 +949,7 @@ class Engine:
         st.diar_resets += 1
 
     def _jump(self, sid: str, st: StreamState, n: int) -> tuple[float, float]:
-        """Skip n samples ahead (the diarizer is behind); restart it first (amendment 6)."""
+        """Skip n samples ahead (the diarizer is behind); restart it first if RESET_ON_JUMP (off since amendment 8)."""
         if self.RESET_ON_JUMP:
             self._restart_diar(sid, st)
         t0, t1 = self._diar_skip(sid, st, n, kind="behind")

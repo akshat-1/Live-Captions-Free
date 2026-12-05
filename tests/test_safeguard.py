@@ -331,7 +331,7 @@ def test_engine_ends_degraded_diarization_once_the_diarizer_keeps_up(monkeypatch
     assert fs.n_guessed == 0 and st.dropped_samples == 0 and st.diar_dropped == 0
 
 
-# ---- amendment 6: the diarizer restarts with fresh labels at every skip-ahead and at recovery ----
+# ---- amendment 6 (opt-in since amendment 8): restart with fresh labels at a skip-ahead; at recovery ----
 
 def test_timeline_keeps_speakers_of_different_diarizer_restarts_apart():
     from lcf.fusion.aligner import SpeakerTimeline
@@ -346,7 +346,19 @@ def test_timeline_keeps_speakers_of_different_diarizer_restarts_apart():
     assert sc.shape[0] == 8 and sc[0] > 0 and sc[4] > 0
 
 
-def test_every_skip_ahead_restarts_the_diarizer_with_fresh_labels():
+def test_skip_ahead_keeps_labels_and_5_s_by_default():
+    assert Engine.RESET_ON_JUMP is False and Engine.RESET_ON_RECOVERY is True
+    eng, st, frames, sink, notices = run_live()
+    assert st.diar_jumps and st.diar_resets == 0
+    assert all(fr.spk_base == 0 for fr in frames)
+    for ev in sink.events:
+        if isinstance(ev, Commit):
+            assert all(w.unknown or w.speaker == "SPEAKER_01" for w in ev.words)
+    assert st.diar_dropped == 0 and st.dropped_samples == 0
+
+
+def test_every_skip_ahead_restarts_the_diarizer_with_fresh_labels(monkeypatch):
+    monkeypatch.setattr(Engine, "RESET_ON_JUMP", True)
     eng, st, frames, sink, notices = run_live()
     jumps = st.diar_jumps
     assert jumps and st.diar_resets == len(jumps)
@@ -383,8 +395,8 @@ def test_recovery_restarts_the_diarizer_once_more(monkeypatch):
     eng, st, frames, sink, notices = run_live(total_s=18.0, step_delay=0.6, src=PacedSource(18.0))
     fs = eng.fusion.streams[st.source.stream_id]
     assert st.diar_jumps and st.recoveries and not fs.degraded
-    assert st.diar_resets == len(st.diar_jumps) + 1
-    last = 4 * (len(st.diar_jumps) + 1)
+    assert st.diar_resets == 1                       # no restart at the skip-aheads (amendment 8)
+    last = 4
     after = [fr for fr in frames if fr.spk_base == last]
     assert after and min(fr.t0 for fr in after) >= st.recoveries[0] - 1.5
     # the recovery restart skips no audio: frames stay contiguous across it

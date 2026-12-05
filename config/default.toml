@@ -80,8 +80,8 @@ allow_spinning = "auto"         # auto | on | off: ONNX Runtime busy-waiting bet
 # Live feeds, any device: if speaker labels fall behind (slow or throttled CPU, battery), show a
 # notice (with a one-click switch to the GPU) and, past max_backlog_s, skip the diarizer ahead to
 # recent audio (keeping the last 5 s). Words in the skipped audio get an unknown speaker (SPEAKER_??),
-# never a guess. At every skip-ahead the diarizer restarts with new label numbers (SPEAKER_05-08,
-# then 09-12, ...), so a label never joins two people across a skip; once more when it keeps up.
+# never a guess. Labels keep their numbers across a skip-ahead; when the diarizer keeps up again it
+# restarts once with new label numbers (SPEAKER_05-08).
 # From the first skip-ahead, saved names are off (earlier lines keep theirs) until the diarizer
 # keeps up again (no skip-ahead for 60 s, backlog < 2.5 s for 30 s) and a speaker's voice, from
 # >= 10 s of speech since the last skip, matches the same saved voice in >= 2 separate fingerprints.
