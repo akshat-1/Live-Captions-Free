@@ -287,6 +287,40 @@ battery gate of amendment 4 and the stop rule. Then the AC runs.
 **Known cost, reported, not gated:** on battery, labels renumber after every cut (about every
 25–40 s), so "Speaker 5" and "Speaker 9" may be the same person. This is shown in the README.
 
+## Amendment 7 (2026-12-06, after the first `opt2` replays; before rerunning)
+
+**What the first `opt2` replays showed.** Implementation `c95f4aa`. Two problems, neither an
+`opt2` result:
+
+1. **The gate's accuracy cannot score renumbered labels.** It uses the best one-to-one mapping of
+   labels to people. With 49–89 labels on 4 people it gave 10–28 %. The per-label majority mapping
+   is the other extreme: too lenient, because a label with 3 words is always pure.
+2. **Max-speed replay artifact.** After the last cut (or a recovery) the diarizer read all of the
+   buffered audio in one piece, up to 274 s, and emitted every frame together. Fusion's speaker
+   timeline keeps 120 s, so frames for the earlier part were pruned before their words were labelled.
+   Those words then inherited the running speaker (or became `SPEAKER_??` not marked unknown, in the
+   amendment-5 `reset` run). This also affects the as-is `batt-plugin` "after last cut" number
+   (65 %). It cannot happen live (one step per read), but it can happen in any max-speed replay
+   where the diarizer is more than 120 s behind.
+
+**Changes.**
+- **Metric.** Labelled-word accuracy uses the best one-to-one mapping **within each block of 4
+  labels** (one block per diarizer restart: SPEAKER_01–04, 05–08, …). With no restart this equals
+  the gate's metric. This applies to the cut replays and to the battery gate (amendment 4's
+  ≥ 97 %). The plain mapping and the per-label majority mapping are reported beside it.
+- **Engine.** When not live, the diarizer reads at most 10 s per piece, so frames reach fusion in
+  order with their words.
+
+**Rerun.** All cut-replay rows that ran after the last cut or a recovery are rerun with the fixed
+engine:
+- `as-is` and `opt2` on `batt-plugin`, `batt-turbo-off` and `batt-turbo-on`;
+- `syn10` (`as-is`) and `syn10k5` (`opt2`).
+
+The amendment-5 rows (`keep5`, `reset`, `syn20`) are kept as they are, marked as run before this fix.
+
+**Acceptance:** unchanged from amendment 6, with the block metric. `opt2` must reach ≥ 97 % on
+every pattern, with 0 wrong names, 0 strangers and 0 guessed. Otherwise stop and report.
+
 ---
 
 # Round 1 (2026-12-05, superseded for the battery and AC rules above; kept as written)
