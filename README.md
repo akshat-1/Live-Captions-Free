@@ -206,7 +206,14 @@ Click a speaker's label on the bar (or **•••** → *Speakers*) and type a 
 - the name replaces "Speaker N" in the bar, the transcript panel and exported files;
 - the person's voice is saved (a voice fingerprint, stored only on this computer) and, in later
   sessions, recognised after about 2–3 seconds of them speaking on their own;
-- an unknown voice stays "Speaker N": recognition is deliberately conservative.
+- an unknown voice stays "Speaker N": recognition is deliberately conservative;
+- a name is checked against every new fingerprint while it is shown. If the voice no longer
+  matches, the name is taken off from that point on;
+- a name only changes lines from the moment it was given or recognised. Earlier lines keep the
+  label they had, in the bar, the transcript panel and exported files.
+
+When the speaker model can't keep up (see *When the CPU can't keep up* below), saved names are
+switched off until it can.
 
 Saved voices: **•••** → *Saved voices* → click one to forget it.
 
@@ -337,6 +344,56 @@ Measured on the full AMI meeting ES2004a in real time (RTX 3050 Laptop, i5-13420
 99.0 % (`gpu`) and 99.2 % (`gpu-lite`), 0 words from silence and music in both. The speaker model is
 not cheap on a laptop CPU (~0.45 s per 0.48 s of audio), so `gpu-lite` waits longer for it
 (`[fusion] max_wait_ms` 2500) instead of guessing speakers; that is where the later labels come from.
+
+#### When the CPU can't keep up (`gpu-lite` / `cpu` on a slow or battery-powered CPU)
+
+The speaker model has to process each 0.48 s of audio in under 0.48 s. On a weaker CPU, or on
+battery (where the power manager lowers the clock), it can fall behind. Captions are never delayed
+by this; only the speaker labels are. This is what happens:
+
+1. **Pinned to the fast cores.** On hybrid Intel CPUs (Linux) the speaker model runs on the
+   performance cores, on mains and on battery. ONNX Runtime's busy-waiting ("spinning") is used
+   only on mains power. `[diar] pin_cores`, `[diar] allow_spinning`.
+2. **No guessing while behind.** A word is labelled only once the speaker model has covered it.
+   While the model is behind, a word that waits longer than the limit gets an unknown speaker
+   (`SPEAKER_??`) instead of a guess. Around a skip (next step), a word is labelled only when real
+   evidence covers it.
+3. **Skip-ahead.** If labels fall more than `[diar] max_backlog_s` (10 s) behind, the speaker model
+   skips to recent audio, keeping the last 5 s. Words in the skipped audio are shown as
+   `SPEAKER_??`. No audio or captions are lost; only those words go without a speaker.
+
+   At each skip-ahead the speaker model also **restarts**: it finishes the audio it has, forgets
+   the voices it was tracking, and continues with **new label numbers**. Labels 1–4 become 5–8,
+   then 9–12, and so on. A label therefore never joins two people across a skip, but one person can
+   appear under several numbers (for example "Speaker 2" and later "Speaker 6"). Without the restart,
+   a model that skipped many times could merge two people under one label.
+4. **Limited labels mode** (`degraded_diarization` in the status). From the first skip-ahead:
+   - saved names are switched off for new lines. Lines already shown keep their names;
+   - a label that comes back after a skip is never assumed to be the same person (and so never
+     gets that person's name) just because the speaker model reused the label;
+   - a notice says so, and offers to switch speaker labels to the GPU (one click) or suggests
+     plugging in.
+5. **Leaving limited labels mode.** All of these must hold:
+   - no skip-ahead for 60 s;
+   - labels less than 2.5 s behind, continuously, for 30 s;
+
+   Then, for each speaker, a saved name comes back only if:
+   - at least 10 s of that speaker's speech has been heard since the last skip;
+   - at least 2 separate voice fingerprints from that speech match the same saved person;
+   - the normal confidence threshold and the margin over the second-best match both pass.
+
+`[diar] safeguard = "off"` turns steps 3–5 off: labels then fall behind without limit.
+
+**What it looks like on the test laptop** (i5-13420H, battery, ES2004a meeting in real time):
+- the speaker model runs at about 0.6 s per 0.48 s of audio;
+- it skips ahead about every 35 s, so label numbers change that often;
+- about a quarter of the words show `SPEAKER_??`, no names are shown, and no words are lost;
+- labelled words were 99.0–99.2 % correct in the battery runs.
+
+Plug in, or use the `gpu` profile, for full labels and names.
+
+When limited labels mode ends, the speaker model restarts once more (no audio skipped). From then
+on labels are stable again, and names come back under the rule above.
 
 | Section | What it controls |
 |---|---|
