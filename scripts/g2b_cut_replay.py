@@ -8,8 +8,11 @@ no wall clock). Scored like the battery gate (labelled accuracy, unknown %, name
   python scripts/g2b_cut_replay.py --pattern batt-plugin --candidate as-is
   python scripts/g2b_cut_replay.py --table          # reports/g2b/cut-replay.json / .md
 
-Patterns: batt-turbo-off, batt-turbo-on, batt-plugin, syn10, syn20 (max_backlog_s 10 / 20).
-Candidates: as-is (1 s kept after a cut), keep5 (5 s kept), reset (diarizer state cleared at recovery).
+Patterns: batt-turbo-off, batt-turbo-on, batt-plugin, syn10, syn20 (max_backlog_s 10 / 20, 1 s kept),
+syn10k5 (max_backlog_s 10, 5 s kept: cuts come more often).
+Candidates (amendment 5): as-is (1 s kept, no reset), keep5 (5 s kept), reset (diarizer cleared at
+recovery). Amendment 6: opt2 (diarizer restarted with fresh labels at every cut and at recovery, 5 s
+kept). Since amendment 6 the engine restarts by default; as-is / keep5 switch that off.
 """
 from __future__ import annotations
 
@@ -43,14 +46,14 @@ def run_cuts(run: str) -> tuple[list[tuple[float, float]], float]:
     return sorted((a - a0, b - a0) for a, b in g["jumps"]), g["audio_s"]
 
 
-def synthetic(max_backlog: float, total: float) -> list[tuple[float, float]]:
-    """A diarizer at SPEED x real time: when it is max_backlog behind, it skips to now - 1 s."""
+def synthetic(max_backlog: float, total: float, keep: float = 1.0) -> list[tuple[float, float]]:
+    """A diarizer at SPEED x real time: when it is max_backlog behind, it skips to now - keep."""
     cuts, front, t, dt = [], 0.0, 0.0, 0.1
     while t < total:
         t += dt
         front += SPEED * dt
         if t - front > max_backlog:
-            b = round((t - 1.0) // 0.08 * 0.08, 3)
+            b = round((t - keep) // 0.08 * 0.08, 3)
             cuts.append((round(front, 3), b))
             front = b
     return cuts
@@ -62,11 +65,13 @@ def pattern(name: str) -> list[tuple[float, float]]:
         return synthetic(10.0, total)
     if name == "syn20":
         return synthetic(20.0, total)
+    if name == "syn10k5":
+        return synthetic(10.0, total, keep=5.0)
     return run_cuts(name)[0]
 
 
 def apply(cuts, candidate: str) -> list[tuple[float, float]]:
-    if candidate == "keep5":
+    if candidate in ("keep5", "opt2"):
         return [(a, b - 4.0) for a, b in cuts if b - 4.0 > a + 0.08]
     return list(cuts)
 
@@ -91,17 +96,20 @@ def label_accuracy(words, after: float | None = None) -> float | None:
 
 def run(pat: str, cand: str) -> dict:
     from lcf.engine import Engine
-    cuts = apply(pattern(pat), cand)
+    cuts = pattern(pat) if pat.startswith("syn") else apply(pattern(pat), cand)
     last = cuts[-1][1] if cuts else 0.0
     rec = last + RECOVER_AFTER_S
     total = 1049.0
     Engine.forced_cuts = {"cuts": [(int(a * SR), int(b * SR)) for a, b in cuts],
-                          "recover_at": int(rec * SR) if rec < total else None, "reset": cand == "reset"}
+                          "recover_at": int(rec * SR) if rec < total else None}
+    Engine.RESET_ON_JUMP = cand == "opt2"
+    Engine.RESET_ON_RECOVERY = cand in ("opt2", "reset")
     s = G.settings_r2("default", [])
     name = f"cutreplay-{pat}-{cand}"
     log = OUT / f"{name}-clip.jsonl"
     ev, info = gates.run_engine_on_file(s, str(WAV), str(log), 0.0, None, None)
     Engine.forced_cuts = None
+    Engine.RESET_ON_JUMP = Engine.RESET_ON_RECOVERY = True
     sc = G.score(ev, str(RTTM), info, "es2004a")
     g = info.get("g2b", {})
     nm = sc["names"]
@@ -113,6 +121,7 @@ def run(pat: str, cand: str) -> dict:
            "unknown_pct": sc["unknown_pct"], "guessed_pct": sc["guessed_pct"],
            "wrong_names": nm["wrong_names"], "strangers_named": nm["strangers_named"], "unverified": nm["unverified"],
            "names": [{k: x[k] for k in ("label", "name", "at_s", "words_under", "wrong")} for x in nm["shown"]],
+           "labels_shown": len({w[3] for w in sc["words"] if not w[5] and w[3] != M.UNKNOWN}),
            "diar_jumps_engine": len(g.get("jumps", [])), "errors": info.get("errors"),
            "diar_step_ms_p50": info.get("diar_step_ms_p50")}
     (OUT / f"{name}.json").write_text(json.dumps(rep, indent=1, default=str))
@@ -124,7 +133,7 @@ def table() -> None:
     rows = [json.loads(f.read_text()) for f in sorted(OUT.glob("cutreplay-*.json"))]
     (OUT / "cut-replay.json").write_text(json.dumps(rows, indent=1))
     cols = ["pattern", "candidate", "cuts", "skipped_s", "accuracy_labelled", "accuracy_after_last_cut",
-            "unknown_pct", "guessed_pct", "wrong_names", "strangers_named", "unverified"]
+            "unknown_pct", "guessed_pct", "wrong_names", "strangers_named", "unverified", "labels_shown"]
     L = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
     for r in rows:
         L.append("| " + " | ".join(str(r.get(c)) for c in cols) + " |")
@@ -134,8 +143,9 @@ def table() -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--pattern", choices=["batt-turbo-off", "batt-turbo-on", "batt-plugin", "syn10", "syn20"])
-    ap.add_argument("--candidate", choices=["as-is", "keep5", "reset"], default="as-is")
+    ap.add_argument("--pattern", choices=["batt-turbo-off", "batt-turbo-on", "batt-plugin", "syn10", "syn20",
+                                                "syn10k5"])
+    ap.add_argument("--candidate", choices=["as-is", "keep5", "reset", "opt2"], default="as-is")
     ap.add_argument("--table", action="store_true")
     a = ap.parse_args()
     if a.table:

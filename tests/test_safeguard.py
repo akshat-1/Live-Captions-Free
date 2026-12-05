@@ -329,3 +329,66 @@ def test_engine_ends_degraded_diarization_once_the_diarizer_keeps_up(monkeypatch
     assert st.diar_jumps and st.recoveries and st.recovered and not fs.degraded
     assert all(r - st.diar_jumps[-1][1] >= 4.0 - 1.5 for r in st.recoveries)
     assert fs.n_guessed == 0 and st.dropped_samples == 0 and st.diar_dropped == 0
+
+
+# ---- amendment 6: the diarizer restarts with fresh labels at every skip-ahead and at recovery ----
+
+def test_timeline_keeps_speakers_of_different_diarizer_restarts_apart():
+    from lcf.fusion.aligner import SpeakerTimeline
+    tl = SpeakerTimeline(4)
+    one = np.zeros((10, 4), np.float32)
+    one[:, 0] = 1.0
+    tl.add(DiarFrames(t0=0.0, frame_s=0.08, probs=one))                 # speaker 0 before the reset
+    tl.add(DiarFrames(t0=0.8, frame_s=0.08, probs=one, spk_base=4))     # "speaker 0" after it
+    assert tl.word_speaker(0.1, 0.5).speaker == 0
+    assert tl.word_speaker(0.9, 1.3).speaker == 4                       # SPEAKER_05, not SPEAKER_01
+    sc, cov = tl.scores(0.0, 1.6)
+    assert sc.shape[0] == 8 and sc[0] > 0 and sc[4] > 0
+
+
+def test_every_skip_ahead_restarts_the_diarizer_with_fresh_labels():
+    eng, st, frames, sink, notices = run_live()
+    jumps = st.diar_jumps
+    assert jumps and st.diar_resets == len(jumps)
+    # frames before a jump keep the old speaker indices (flushed before the restart), frames
+    # after it carry the next block of 4
+    for fr in frames:
+        k = sum(b <= fr.t0 + 1e-6 for a, b in jumps)
+        assert fr.spk_base == 4 * k, (fr.t0, fr.spk_base, jumps)
+    # no label is used on both sides of a cut
+    epochs: dict = {}
+    for ev in sink.events:
+        if isinstance(ev, Commit):
+            for w in ev.words:
+                if w.unknown:
+                    continue
+                k = sum(b <= w.t0 + 1e-6 for a, b in jumps)
+                epochs.setdefault(w.speaker, set()).add(k)
+                assert w.speaker == f"SPEAKER_{4 * k + 1:02d}"
+    assert len(epochs) >= 2 and all(len(v) == 1 for v in epochs.values())
+    assert st.diar_dropped == 0 and st.dropped_samples == 0
+
+
+def test_recovery_restarts_the_diarizer_once_more(monkeypatch):
+    monkeypatch.setattr(Engine, "RECOVER_NO_JUMP_S", 4.0)
+    monkeypatch.setattr(Engine, "RECOVER_LOW_S", 2.0)
+    holder = {}
+    orig = IndexDiar.__init__
+
+    def init(self, delay=0.0):
+        orig(self, delay)
+        holder["d"] = self
+    monkeypatch.setattr(IndexDiar, "__init__", init)
+    threading.Timer(5.0, lambda: setattr(holder["d"], "delay", 0.0)).start()
+    eng, st, frames, sink, notices = run_live(total_s=18.0, step_delay=0.6, src=PacedSource(18.0))
+    fs = eng.fusion.streams[st.source.stream_id]
+    assert st.diar_jumps and st.recoveries and not fs.degraded
+    assert st.diar_resets == len(st.diar_jumps) + 1
+    last = 4 * (len(st.diar_jumps) + 1)
+    after = [fr for fr in frames if fr.spk_base == last]
+    assert after and min(fr.t0 for fr in after) >= st.recoveries[0] - 1.5
+    # the recovery restart skips no audio: frames stay contiguous across it
+    for fr in frames:
+        for j in range(fr.probs.shape[0]):
+            assert abs(st.timeline.sample_of(fr.t0 + j * fr.frame_s) - int(fr.probs[j, 0])) <= 1
+    assert fs.n_guessed == 0 and st.dropped_samples == 0 and st.diar_dropped == 0

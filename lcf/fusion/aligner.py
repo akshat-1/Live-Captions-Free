@@ -28,6 +28,7 @@ class SpeakerTimeline:
 
     def __init__(self, max_speakers: int = 4, keep_s: float = 120.0) -> None:
         self.n_spk = max_speakers
+        self.n_cols = max_speakers                  # grows when speaker indices move on (resets)
         self.keep_s = keep_s
         self._chunks: deque[tuple[float, float, np.ndarray]] = deque()  # (t0, frame_s, probs[T,S])
         self.covered_until = float("-inf")
@@ -38,7 +39,12 @@ class SpeakerTimeline:
         probs = frames.probs
         if probs.shape[1] < self.n_spk:
             probs = np.pad(probs, ((0, 0), (0, self.n_spk - probs.shape[1])))
-        self._chunks.append((frames.t0, frames.frame_s, probs[:, :self.n_spk]))
+        probs = probs[:, :self.n_spk]
+        base = getattr(frames, "spk_base", 0)
+        if base:                                    # after a diarizer reset: fresh speaker indices
+            probs = np.pad(probs, ((0, 0), (base, 0)))
+        self.n_cols = max(self.n_cols, probs.shape[1])
+        self._chunks.append((frames.t0, frames.frame_s, probs))
         self.covered_until = max(self.covered_until, frames.t0 + probs.shape[0] * frames.frame_s)
         while self._chunks and self._chunks[0][0] + self._chunks[0][2].shape[0] * self._chunks[0][1] \
                 < self.covered_until - self.keep_s:
@@ -46,7 +52,7 @@ class SpeakerTimeline:
 
     def scores(self, t0: float, t1: float) -> tuple[np.ndarray, float]:
         """Time-weighted mean probability per speaker over [t0, t1], and the covered duration."""
-        acc = np.zeros(self.n_spk, dtype=np.float64)
+        acc = np.zeros(self.n_cols, dtype=np.float64)
         covered = 0.0
         for c0, fs, probs in self._chunks:
             c1 = c0 + probs.shape[0] * fs
@@ -58,7 +64,7 @@ class SpeakerTimeline:
                 f0 = c0 + i * fs
                 ov = min(t1, f0 + fs) - max(t0, f0)
                 if ov > 0:
-                    acc += ov * probs[i]
+                    acc[:probs.shape[1]] += ov * probs[i]
                     covered += ov
         dur = max(t1 - t0, 1e-6)
         return acc / dur, covered

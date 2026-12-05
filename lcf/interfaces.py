@@ -104,6 +104,8 @@ class DiarFrames:
     frame_s: float                 # frame length (0.08 s for Sortformer)
     probs: np.ndarray              # [T, S] float32 in 0..1, speakers in arrival order
     start_sample: int = 0          # stream sample index of frame 0 (engine maps it to session time)
+    spk_base: int = 0              # speaker index of column 0: the engine moves to fresh labels after a
+                                   # diarizer reset (G2b amendment 6), so a label never joins two epochs
 
 
 @runtime_checkable
