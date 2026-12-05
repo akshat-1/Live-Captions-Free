@@ -57,6 +57,7 @@ class _Placed:
     conf: float
     guessed: bool
     overlap: bool = False
+    in_skip: bool = False       # the word overlaps audio the diarizer skipped (G2b gate)
 
 
 @dataclass
@@ -111,11 +112,16 @@ class FusionStream:
         self.recent: deque[_Segment] = deque()
         self.last_t1: float | None = None
         self.now = 0.0
+        self.max_wait_ms = cfg.max_wait_ms      # the engine adapts this for live CPU-diarizer feeds
+        self.skips: deque[tuple[float, float]] = deque(maxlen=2000)   # pauses the diarizer skipped
         # stats
         self.n_words_committed = 0
         self.n_guessed = 0
         self.n_relabels = 0
         self.n_flicker_suppressed = 0
+        self.n_skip_overlap = 0                 # committed words overlapping a skipped pause
+        self.skip_overlap_s = 0.0
+        self.n_skip_guesses = 0                 # ...of which guessed
 
     # ---- inputs ---------------------------------------------------------------------------
     def on_asr(self, utt_id: str, upd: AsrUpdate, now: float) -> None:
@@ -134,6 +140,32 @@ class FusionStream:
         if self.timeline is not None:
             self.timeline.add(frames)
 
+    def on_skip(self, t0: float, t1: float) -> None:
+        """The diarizer skipped [t0, t1) as a pause. Words already placed there are counted now,
+        later ones when placed (the gate should make this impossible; the count proves it)."""
+        self.skips.append((t0, t1))
+        segs = list(self.recent) + ([self.cur] if self.cur else [])
+        items = [p for sg in segs for p in sg.words] + (self.cand.items if self.cand else [])
+        for p in items:
+            self._check_skip(p, [(t0, t1)])
+
+    def on_cover(self, t: float) -> None:
+        """Speaker evidence is complete up to t (a skipped pause, once the frames before it are out)."""
+        if self.timeline is not None:
+            self.timeline.covered_until = max(self.timeline.covered_until, t)
+
+    def _check_skip(self, p: _Placed, skips) -> None:
+        if p.in_skip:
+            return
+        w0, w1 = p.pw.w.t0, p.pw.w.t1
+        ov = sum(max(0.0, min(w1, b) - max(w0, a)) for a, b in skips)
+        if ov > 0:
+            p.in_skip = True
+            self.n_skip_overlap += 1
+            self.skip_overlap_s += ov
+            if p.guessed:
+                self.n_skip_guesses += 1
+
     def on_activity(self, utt_id: str, state: str, t_speech: float) -> None:
         hint = self.cfg.local_speaker_name if self.local else None
         self.emit(Activity(stream_id=self.stream_id, utt_id=utt_id, state=state,  # type: ignore[arg-type]
@@ -144,12 +176,12 @@ class FusionStream:
         """Clock for timeouts: ASR audio time when live; the diarizer's progress otherwise."""
         if self.allow_guess or self.timeline is None:
             return self.now
-        return min(self.now, self.timeline.covered_until + self.cfg.max_wait_ms / 1000)
+        return min(self.now, self.timeline.covered_until + self.max_wait_ms / 1000)
 
     def tick(self, now: float) -> None:
         self.now = max(self.now, now)
         wait = self.cfg.wait_after_word_ms / 1000
-        max_wait = self.cfg.max_wait_ms / 1000
+        max_wait = self.max_wait_ms / 1000
         ref_now = self._ref_now()
         while self.pending:
             pw = self.pending[0]
@@ -202,6 +234,8 @@ class FusionStream:
         if guessed:
             self.n_guessed += 1
         item = _Placed(pw, spk, conf, guessed, overlap)
+        if self.skips:
+            self._check_skip(item, [sk for sk in self.skips if sk[1] > pw.w.t0 and sk[0] < pw.w.t1])
         gap = pw.w.t0 - self.last_t1 if self.last_t1 is not None else float("inf")
         self.last_t1 = max(self.last_t1 or pw.w.t1, pw.w.t1)
         seg_gap = self.cfg.segment_gap_ms / 1000
@@ -391,6 +425,14 @@ class Fusion:
 
     def on_diar(self, stream_id: str, frames: DiarFrames) -> None:
         self.stream(stream_id).on_diar(frames)
+
+    def on_skip(self, stream_id: str, t0: float, t1: float) -> None:
+        if stream_id in self.streams:
+            self.streams[stream_id].on_skip(t0, t1)
+
+    def on_cover(self, stream_id: str, t: float) -> None:
+        if stream_id in self.streams:
+            self.streams[stream_id].on_cover(t)
 
     def on_activity(self, stream_id: str, utt_id: str, state: str, t_speech: float,
                     local: bool = False) -> None:

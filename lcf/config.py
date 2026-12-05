@@ -81,6 +81,14 @@ class DiarCfg(BaseModel):
     num_threads: int = 2
     speech_threshold: float = 0.5
     process: str = "auto"          # auto | inline | separate (auto: separate when provider = cuda)
+    # G2b, CPU diarizer. "auto" = on when the diarizer runs on the CPU.
+    vad_gate: str = "off"          # auto | on | off: skip long non-speech stretches
+    gate_threshold_on: float = 0.12    # own, more sensitive gate on the voice detector's probability
+    gate_threshold_off: float = 0.08
+    gate_preroll_ms: int = 300     # kept before speech (a speaker change right after a pause)
+    gate_min_skip_s: float = 1.0   # shorter pauses are fed
+    pin_cores: str = "auto"        # auto | on | off: keep the diarizer on performance cores (Linux)
+    allow_spinning: str = "auto"   # auto (= off on the CPU) | on | off: ONNX Runtime busy-waiting
 
 
 class FusionCfg(BaseModel):
@@ -90,6 +98,14 @@ class FusionCfg(BaseModel):
     segment_gap_ms: int = 700
     relabel_window_s: float = 5
     local_speaker_name: str = "You"
+    # G2b: max_wait from the measured diarizer lag, plus a warning when labels fall behind
+    # (real-time feeds only). auto = on when the diarizer runs on the CPU | on | off
+    adaptive_wait: str = "off"
+
+
+class EngineCfg(BaseModel):
+    pin_other_threads: str = "off"   # on | off (experimental): speech-model and speaker threads
+                                     # on the cores the diarizer doesn't use
 
 
 class OutputCfg(BaseModel):
@@ -147,6 +163,7 @@ class Settings(BaseModel):
     speakers: SpeakersCfg = Field(default_factory=SpeakersCfg)
     vocabulary: VocabularyCfg = Field(default_factory=VocabularyCfg)
     echo: EchoCfg = Field(default_factory=EchoCfg)
+    engine: EngineCfg = Field(default_factory=EngineCfg)
     models: dict[str, Any] = Field(default_factory=dict)
 
     def asr_model_entry(self) -> dict[str, Any]:

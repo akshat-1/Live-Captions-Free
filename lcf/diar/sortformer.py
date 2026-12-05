@@ -138,14 +138,20 @@ class StreamingSortformer:
     def __init__(self, model_path: str, provider: str = "cuda", chunk_len: int = 6,
                  right_context: int = 7, fifo_len: int = 188, spkcache_len: int = 188,
                  spkcache_update_period: int = 144, gpu_mem_limit_mb: int = 1024,
-                 num_threads: int = 2) -> None:
+                 num_threads: int = 2, allow_spinning: bool | None = None) -> None:
         import onnxruntime as ort
 
         so = ort.SessionOptions()
         so.log_severity_level = 3
         so.intra_op_num_threads = num_threads
+        if allow_spinning is not None:          # None = ONNX Runtime's default (spinning on)
+            so.add_session_config_entry("session.intra_op.allow_spinning", "1" if allow_spinning else "0")
+        self.allow_spinning = allow_spinning
         providers: list = ["CPUExecutionProvider"]
         from lcf import cuda_libs
+        if provider.startswith("openvino"):     # experiment (G2b): "openvino:CPU" | "openvino:GPU"
+            dev = provider.split(":", 1)[1] if ":" in provider else "CPU"
+            providers.insert(0, ("OpenVINOExecutionProvider", {"device_type": dev}))
         if provider == "cuda" and not cuda_libs.claim_cuda("ort"):
             log.warning("diarizer on the CPU: sherpa-onnx already uses CUDA in this process")
             provider = "cpu"
@@ -246,8 +252,8 @@ class StreamingSortformer:
             "fifo_lengths": np.array([fifo_n], np.int64),
         }, self._run_opts)
         self.step_ms.append((time.perf_counter() - t) * 1000)
-        if len(self.step_ms) > 2000:
-            self.step_ms = self.step_ms[-1000:]
+        if len(self.step_ms) > 20000:      # bounded; a 2 h session fits (reports use all)
+            self.step_ms = self.step_ms[-10000:]
         preds_all, embs = preds_all[0], embs[0]
         valid = math.ceil(current_len / SUBSAMPLING)
         keep = min(self.chunk_len, valid)
@@ -359,4 +365,14 @@ def build_from_settings(settings) -> StreamingSortformer:
                                right_context=d.right_context, fifo_len=d.fifo_len,
                                spkcache_len=d.spkcache_len,
                                spkcache_update_period=d.spkcache_update_period,
-                               num_threads=d.num_threads)
+                               num_threads=d.num_threads, allow_spinning=spinning(d))
+
+
+def spinning(d) -> bool | None:
+    """[diar] allow_spinning -> session option (auto: off on the CPU, the runtime's default on a GPU)."""
+    v = str(getattr(d, "allow_spinning", "auto")).lower()
+    if v in ("on", "true", "1"):
+        return True
+    if v in ("off", "false", "0"):
+        return False
+    return False if d.provider == "cpu" else None

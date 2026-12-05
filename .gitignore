@@ -4,7 +4,18 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 logs/
-reports/
+reports/*
+# compact G2b evidence is committed; raw logs stay local
+!reports/profile.json
+!reports/g2b/
+reports/g2b/*
+!reports/g2b/summary.json
+!reports/g2b/summary.md
+!reports/g2b/pause-clip.json
+!reports/g2b/ami-subset.json
+!reports/g2b/ami-full.json
+!reports/g2b/gate4a.json
+!reports/g2b/openvino.json
 testdata/*.wav
 testdata/*.mp3
 testdata/*.flac

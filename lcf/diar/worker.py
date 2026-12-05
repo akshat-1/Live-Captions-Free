@@ -94,8 +94,8 @@ class SubprocessDiarizer:
             raise RuntimeError(f"diarizer worker error:\n{reply[1]}")
         _, frames, step_ms = reply
         self.step_ms.extend(step_ms)
-        if len(self.step_ms) > 2000:
-            self.step_ms = self.step_ms[-1000:]
+        if len(self.step_ms) > 20000:      # bounded; a 2 h session fits (reports use all)
+            self.step_ms = self.step_ms[-10000:]
         return frames
 
     def feed(self, samples: np.ndarray, start_time: float = 0.0) -> list[DiarFrames]:

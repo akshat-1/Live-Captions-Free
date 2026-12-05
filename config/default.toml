@@ -64,6 +64,16 @@ num_threads = 2                 # CPU threads for the diarizer (CPU mode / host-
 speech_threshold = 0.5          # per-speaker probability that counts as "talking"
 process = "auto"                # auto = in the engine's process, or its own worker process when sherpa-onnx
                                 # uses CUDA there (two ONNX Runtime CUDA builds crash one process)
+# Diarizer on the CPU (gpu-lite / cpu profiles). "auto" = on only when the diarizer runs on the CPU.
+vad_gate = "off"                # on: skip long pauses, the diarizer only sees speech (+ 0.3 s before,
+                                # + ~1.4 s after). Off by default: more labels guessed after pauses
+                                # (docs/results.md, G2b)
+gate_threshold_on = 0.12        # the diarizer's own gate: more sensitive than the caption gate, so
+gate_threshold_off = 0.08       # quiet speakers are never cut from the diarizer
+gate_preroll_ms = 300
+gate_min_skip_s = 1.0           # pauses shorter than this are not skipped
+pin_cores = "auto"              # Linux, hybrid CPUs: run the diarizer on the performance cores
+allow_spinning = "auto"         # ONNX Runtime busy-waiting between steps (auto = off on the CPU)
 
 [fusion]
 wait_after_word_ms = 300        # wait for diarization to cover a word's end + this much
@@ -72,6 +82,12 @@ hysteresis_ms = 400             # a mid-sentence speaker switch must persist thi
 segment_gap_ms = 700            # a pause this long ends a caption line
 relabel_window_s = 5            # committed lines this recent may still be relabelled
 local_speaker_name = "You"
+# Live feeds: max_wait from the measured speaker-label lag (p95 of the last 60 s + wait_after_word
+# + 200 ms, between 1.5 and 4 s), and a notice when labels fall further and further behind.
+adaptive_wait = "off"           # auto = on when the diarizer runs on the CPU | on | off (G2b: off by default)
+
+[engine]
+pin_other_threads = "off"       # experimental: speech-model + speaker threads off the diarizer's cores
 
 [output]
 log_dir = "logs"

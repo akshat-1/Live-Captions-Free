@@ -5,6 +5,7 @@
 | `ES2004a.Mix-Headset.wav` (17.5 min, 4 speakers) | speaker accuracy, latency | `curl -L -o testdata/ES2004a.Mix-Headset.wav https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/ES2004a/audio/ES2004a.Mix-Headset.wav` |
 | `ES2004a.rttm` (committed) | answer key: who spoke when | from [pyannote/AMI-diarization-setup](https://github.com/pyannote/AMI-diarization-setup) `only_words/rttms/test/ES2004a.rttm` |
 | `silence_music.wav` (3 min quiet noise + 3 min synthetic music) | no made-up words | see command below |
+| `pauses_es2004a.wav` (11.6 min: 10 min of ES2004a + 18 pauses of 2–8 s) | speech resuming after pauses (G2b diarizer gating) | `python scripts/make_pause_clip.py` (needs ES2004a; deterministic, writes the `.rttm` / `.json` committed here) |
 
 ```bash
 ffmpeg -y -f lavfi -t 180 -i "anoisesrc=color=pink:amplitude=0.002:sample_rate=16000" \

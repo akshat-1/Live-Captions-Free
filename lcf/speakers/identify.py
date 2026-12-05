@@ -62,8 +62,10 @@ def label_index(label: str) -> int | None:
 
 
 class SpeakerIdentifier:
-    def __init__(self, cfg, embedder, store, get_audio, emit, max_speakers: int = 4) -> None:
+    def __init__(self, cfg, embedder, store, get_audio, emit, max_speakers: int = 4,
+                 cpus: list[int] | None = None) -> None:
         self.cfg, self.emb, self.store = cfg, embedder, store
+        self.cpus = cpus                     # G2b experiment: pin this thread (None = not pinned)
         self.get_audio, self.emit = get_audio, emit
         self.max_speakers = max_speakers
         self.streams: dict[str, _Stream] = {}
@@ -117,6 +119,9 @@ class SpeakerIdentifier:
 
     # ---- worker -----------------------------------------------------------------------------
     def _run(self) -> None:
+        if self.cpus:
+            from lcf import cpu_topology
+            cpu_topology.set_affinity(self.cpus)
         while True:
             item = self._q.get()
             if item is None:

@@ -119,6 +119,7 @@ class Daemon:
         sinks = [self.hub] + list(extra_sinks or [])
         self.engine = engine or Engine(settings, [], sinks, persistent=True)
         self.engine.on_language = self._language_loaded
+        self.engine.on_notice = self.notice          # e.g. "speaker labels are falling behind"
         if engine is not None:
             self.engine.sinks[:0] = [self.hub]
         self.sqlite = None

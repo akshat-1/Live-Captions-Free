@@ -3,7 +3,8 @@
 Threads
 * one reader thread per source (inside SubprocessPCMSource): stamps blocks, writes the ring buffer;
 * ASR thread: for every stream, runs the voice gate and feeds speech to the streaming recognizer;
-* diarizer thread: for every remote stream, feeds *all* audio to the streaming diarizer;
+* diarizer thread: for every remote stream, feeds the audio to the streaming diarizer (all of it,
+  or - CPU diarizer, [diar] vad_gate - everything but long pauses, see lcf/diar/gating.py);
 * main thread: fusion + sinks + status (never blocked by inference).
 Every queue is bounded; ring buffers drop oldest. Nothing grows with session length.
 """
@@ -15,13 +16,13 @@ import queue
 import subprocess
 import threading
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from typing import Callable
 
 import numpy as np
 
-from lcf import cuda_libs
+from lcf import cpu_topology, cuda_libs
 from lcf.clock import SessionClock, StreamTimeline
 from lcf.config import Settings
 from lcf.events import Status
@@ -44,6 +45,16 @@ class StreamState:
     diar_cursor: int = 0
     diar_base: int = 0                 # ring index of the diarizer's sample 0
     diar: object | None = None
+    # G2b gating: the diarizer's own sample index differs from the ring's once pauses are skipped
+    diar_fed: int = 0                  # samples fed to the diarizer
+    diar_segments: list = field(default_factory=lambda: [(0, 0)])   # (diarizer sample, ring sample)
+    diar_emitted: int = 0              # diarizer sample up to which frames were emitted
+    diar_front: int = 0                # ring sample up to which speaker evidence exists (frames/skips)
+    dgate: object | None = None        # lcf.diar.gating.DiarGate when pauses are skipped
+    pending_cover: deque = field(default_factory=deque)   # (diarizer sample of a cut, skip end time)
+    diar_skips: list = field(default_factory=list)       # (t0, t1) session times skipped (bounded)
+    pace_q: deque = field(default_factory=deque)         # (now, staleness, lag) from the diarizer
+    pacing: dict | None = None         # real-time feeds: lag / backlog series, adaptive wait, watchdog
     session: object | None = None      # current ASR utterance session
     utt_id: str | None = None
     utt_n: int = 0
@@ -213,6 +224,26 @@ def fit_to_gpu(settings: Settings, notices: list[str]) -> Settings:
     return s
 
 
+def _switch(value: str, auto: bool) -> bool:
+    """A G2b switch: "auto" -> `auto`; on/true/1 -> True; anything else -> False."""
+    v = str(value).lower()
+    return auto if v == "auto" else v in ("on", "true", "1")
+
+
+def real_time_1x(src) -> bool:
+    """Live feeds and 1x replays: session time and audio time advance together, so lag numbers
+    mean something (max-speed and slowed replays: no adaptive wait, no watchdog)."""
+    return bool(getattr(src, "realtime", False)) and getattr(src, "pace", 0) in (0, 1, 0.0, 1.0)
+
+
+def new_pacing(fcfg, adaptive: bool) -> dict:
+    from lcf.fusion.pacing import AdaptiveWait, BacklogWatchdog
+    return {"adapt": AdaptiveWait(fcfg.wait_after_word_ms, start_ms=fcfg.max_wait_ms) if adaptive else None,
+            "dog": BacklogWatchdog() if adaptive else None,
+            "stale": deque(maxlen=20000), "lag": deque(maxlen=20000), "backlog": deque(maxlen=20000),
+            "max_wait": [], "warnings": []}
+
+
 def _short(e: Exception) -> str:
     msg = str(e).strip().splitlines()
     tail = [m for m in msg if m.strip()]
@@ -273,6 +304,23 @@ class Engine:
                 from lcf.diar.sortformer import build_from_settings as build_diar
                 diar_factory = lambda: build_diar(settings)  # noqa: E731
 
+        # G2b (diarizer on the CPU): pause gating, core pinning, adaptive wait - each its own switch
+        self.on_notice: Callable[[str], None] | None = None    # short messages for the user (daemon)
+        diar_cpu = settings.diar.enabled and settings.diar.provider == "cpu"
+        self.gate_on = settings.diar.enabled and _switch(settings.diar.vad_gate, diar_cpu)
+        self.adaptive_on = _switch(settings.fusion.adaptive_wait, diar_cpu)
+        self.pins = cpu_topology.plan(diar_cpu and settings.diar.process != "separate",
+                                      settings.diar.pin_cores, settings.engine.pin_other_threads)
+        if self.pins["diar"] or self.pins["other"]:
+            log.info("thread pinning: diarizer %s, speech/speaker threads %s (%s)",
+                     self.pins["diar"] or "-", self.pins["other"] or "-", self.pins["why"])
+        if self.pins["diar"] and diar_factory is not None:
+            # ONNX Runtime's workers copy the mask of the thread creating the session
+            base_factory, cpus = diar_factory, self.pins["diar"]
+
+            def diar_factory(base_factory=base_factory, cpus=cpus):
+                with cpu_topology.thread_affinity(cpus):
+                    return base_factory()
         self._vad_factory, self._diar_factory = vad_factory, diar_factory
         self.streams: dict[str, StreamState] = {}
         new = [self._make_stream(src) for src in sources]
@@ -308,7 +356,7 @@ class Engine:
             log.warning("speaker naming unavailable: %s", e)
             return None
         return SpeakerIdentifier(settings.speakers, emb, store, self.audio_for,
-                                 lambda ev: self._put(("names", ev)), max_spk)
+                                 lambda ev: self._put(("names", ev)), max_spk, cpus=self.pins["other"])
 
     def audio_for(self, stream_id: str, t0: float, t1: float):
         """Audio of a stream between two session times, if still in its ring buffer."""
@@ -468,6 +516,15 @@ class Engine:
             diar=self._take_diar() if (self._diar_factory and not local) else None,
         )
         st.diar_done = st.diar is None
+        if st.diar is not None and self.gate_on:
+            from lcf.diar.gating import DiarGate, tail_samples
+            d, v = self.s.diar, self.s.vad
+            st.dgate = DiarGate(d.gate_threshold_on, d.gate_threshold_off, hangover=SR * v.hangover_ms // 1000,
+                                preroll=SR * d.gate_preroll_ms // 1000,
+                                tail=tail_samples(d.chunk_len, d.right_context, self.s.fusion.wait_after_word_ms),
+                                min_skip=int(d.gate_min_skip_s * SR))
+        if st.diar is not None and real_time_1x(src):
+            st.pacing = new_pacing(self.s.fusion, self.adaptive_on)
         if local and self.s.echo.enabled:
             from lcf.echo import EchoGuard
             e = self.s.echo
@@ -593,6 +650,7 @@ class Engine:
     # ---- ASR thread ------------------------------------------------------------------------
     def _asr_loop(self) -> None:
         frame = 512
+        cpu_topology.set_affinity(self.pins["other"])      # experimental switch; no-op when off
         try:
             while not self._stop.is_set():
                 worked = False
@@ -616,6 +674,8 @@ class Engine:
                         worked = True
                     if (st.source.finished or st.detaching) and st.ring.end - st.asr_cursor < frame:
                         self._end_utterance(sid, st, discard=False)
+                        if st.dgate is not None:
+                            st.dgate.finish(st.ring.end)
                         st.asr_done = True
                         self._put(("asr_done", sid))
                 if not self.persistent and items and all(st.asr_done for _, st in items):
@@ -649,6 +709,8 @@ class Engine:
         if st.echo is not None and self._is_echo(st, pos + x.shape[0]):
             x = np.zeros_like(x)                     # echo of the call: the voice gate hears silence
         d = st.vad.process(x, pos)
+        if st.dgate is not None:                     # the diarizer's own, more sensitive gate
+            st.dgate.observe(d.prob, pos, pos + x.shape[0])
         now = st.timeline.time_of(pos + x.shape[0])
         if d.started_at is not None:
             st.utt_n += 1
@@ -688,6 +750,7 @@ class Engine:
     # ---- diarizer thread -------------------------------------------------------------------
     def _diar_loop(self) -> None:
         step = SR // 10   # read in 100 ms pieces
+        cpu_topology.set_affinity(self.pins["diar"])       # performance cores (G2b); no-op when off
         try:
             while not self._stop.is_set():
                 worked = False
@@ -703,26 +766,21 @@ class Engine:
                         st.diar_done = True
                         self._put(("diar_done", sid))
                         continue
-                    avail = st.ring.end - st.diar_cursor
-                    if avail >= step:
-                        x, actual = st.ring.read(st.diar_cursor, avail)
-                        if actual != st.diar_cursor:          # we fell behind the ring: restart
-                            st.dropped_samples += actual - st.diar_cursor
-                            st.diar.reset()
-                            st.diar_base = actual
-                        st.diar_cursor = actual + x.shape[0]
-                        for fr in st.diar.feed(x):
-                            self._emit_diar(sid, st, fr)
+                    final = st.source.finished and st.asr_done
+                    if self._diar_pump(sid, st, step, final):
                         worked = True
-                    elif (st.source.finished or st.detaching) and st.asr_done:
-                        if avail > 0:
-                            x, _ = st.ring.read(st.diar_cursor, avail)
-                            st.diar_cursor += x.shape[0]
+                    if final:
+                        rest = st.ring.end - st.diar_cursor
+                        if rest > 0:                          # whatever is left: feed it
+                            x, actual = st.ring.read(st.diar_cursor, rest)
+                            st.diar_cursor = actual + x.shape[0]
+                            st.diar_fed += x.shape[0]
                             for fr in st.diar.feed(x):
                                 self._emit_diar(sid, st, fr)
                         for fr in st.diar.flush():
                             self._emit_diar(sid, st, fr)
-                        if self.persistent or st.detaching:   # hand the diarizer to the next feed
+                        self._release_covers(sid, st, everything=True)
+                        if self.persistent:                   # hand the diarizer to the next feed
                             self._release_diar(st.diar)
                         st.diar_done = True
                         self._put(("diar_done", sid))
@@ -735,11 +793,151 @@ class Engine:
             self.errors.append(f"diar: {e!r}")
             self._stop.set()
 
+    def _diar_pump(self, sid: str, st: StreamState, step: int, final: bool) -> bool:
+        """Feed (or, with the pause gate, skip) the stream's new audio. True if anything happened."""
+        worked = False
+        while not self._stop.is_set():
+            avail = st.ring.end - st.diar_cursor
+            if st.dgate is None:
+                act, want = "feed", avail
+            else:
+                act, want = st.dgate.next_action(st.diar_cursor, st.diar_fed)
+            if act == "skip":
+                self._diar_skip(sid, st, want)
+                worked = True
+                continue
+            n = min(want, avail)
+            if act == "wait" or n <= 0:
+                break
+            # read in pieces of >= 100 ms; with the gate, a short piece it asked for exactly is fine
+            if n < step and not final and (st.dgate is None or n < want):
+                break
+            x, actual = st.ring.read(st.diar_cursor, n)
+            if actual != st.diar_cursor:          # we fell behind the ring: restart there
+                st.dropped_samples += actual - st.diar_cursor
+                st.diar.reset()
+                st.diar_cursor = st.diar_base = actual
+                st.diar_fed = st.diar_emitted = 0
+                st.diar_segments = [(0, actual)]
+                self._release_covers(sid, st, everything=True)
+                continue
+            st.diar_cursor += x.shape[0]
+            st.diar_fed += x.shape[0]
+            for fr in st.diar.feed(x):
+                self._emit_diar(sid, st, fr)
+            worked = True
+            if st.dgate is None:
+                break
+        return worked
+
+    def _diar_skip(self, sid: str, st: StreamState, n: int) -> None:
+        """Skip n samples of pause: the diarizer doesn't see them; its next sample maps after them."""
+        c = st.diar_cursor
+        st.dgate.skipped(c, n)
+        st.diar_cursor = c + n
+        if st.diar_segments[-1][0] == st.diar_fed:
+            st.diar_segments[-1] = (st.diar_fed, c + n)
+        else:
+            st.diar_segments.append((st.diar_fed, c + n))
+        st.diar_front = max(st.diar_front, c + n)
+        t0, t1 = st.timeline.time_of(c), st.timeline.time_of(c + n)
+        st.diar_skips.append((t0, t1))
+        if len(st.diar_skips) > 5000:
+            del st.diar_skips[:1000]
+        self._put(("diar_skip", sid, t0, t1))
+        # fusion may treat the pause as covered once the frames before the cut are out
+        st.pending_cover.append((st.diar_fed, t1))
+        self._release_covers(sid, st)
+
+    def _release_covers(self, sid: str, st: StreamState, everything: bool = False) -> None:
+        while st.pending_cover and (everything or st.pending_cover[0][0] <= st.diar_emitted):
+            _, t = st.pending_cover.popleft()
+            self._put(("diar_cover", sid, t))
+
+    @staticmethod
+    def diar_to_ring(st: StreamState, d: int) -> int:
+        """The ring sample of the diarizer's sample d (the one mapping across skipped pauses)."""
+        segs = st.diar_segments
+        for d0, r0 in reversed(segs):
+            if d0 <= d:
+                return r0 + (d - d0)
+        d0, r0 = segs[0]
+        return r0 + (d - d0)
+
     def _emit_diar(self, sid: str, st: StreamState, fr: DiarFrames) -> None:
-        abs_sample = st.diar_base + fr.start_sample
-        t0 = st.timeline.time_of(abs_sample)
-        self._put(("diar", sid, DiarFrames(t0=t0, frame_s=fr.frame_s, probs=fr.probs,
-                                           start_sample=abs_sample)))
+        fs = int(round(fr.frame_s * SR))
+        n = fr.probs.shape[0]
+        d0, d1 = fr.start_sample, fr.start_sample + n * fs
+        pieces: list[tuple[int, np.ndarray]] = []
+        segs = st.diar_segments
+        if n == 0 or len(segs) == 1:
+            pieces.append((self.diar_to_ring(st, d0), fr.probs))
+        else:                                       # split where pauses were skipped
+            for i, (sd, sr0) in enumerate(segs):
+                se = segs[i + 1][0] if i + 1 < len(segs) else None
+                a, b = max(d0, sd), d1 if se is None else min(d1, se)
+                if b <= a:
+                    continue
+                ia, ib = (a - d0) // fs, -(-(b - d0) // fs)
+                if ib > ia:
+                    pieces.append((sr0 + (d0 + ia * fs - sd), fr.probs[ia:ib]))
+        front_before = st.diar_front
+        for ring0, probs in pieces:
+            t0 = st.timeline.time_of(ring0)
+            self._put(("diar", sid, DiarFrames(t0=t0, frame_s=fr.frame_s, probs=probs, start_sample=ring0)))
+            st.diar_front = max(st.diar_front, ring0 + probs.shape[0] * fs)
+        st.diar_emitted = max(st.diar_emitted, d1)
+        if st.pacing is not None and st.diar_front > front_before:
+            now = self.clock.seconds()               # session clock, same as the stream timeline
+            st.pace_q.append((now, now - st.timeline.time_of(front_before),
+                              now - st.timeline.time_of(st.diar_front)))
+        while len(segs) >= 2 and segs[1][0] <= st.diar_emitted:
+            segs.pop(0)
+        self._release_covers(sid, st)
+
+    # ---- pacing (real-time feeds) ------------------------------------------------------------
+    def _pace(self, sid: str, st: StreamState) -> None:
+        """Every second: collect lag samples, sample the backlog, adapt max_wait, run the watchdog."""
+        p = st.pacing
+        if p is None:
+            return
+        while st.pace_q:
+            t, stale, lag = st.pace_q.popleft()
+            p["stale"].append(stale)
+            p["lag"].append(lag)
+            if p["adapt"] is not None:
+                p["adapt"].add(t, stale)
+        if st.diar_done or st.paused or st.blocks_in == 0:
+            return
+        now = self.clock.seconds()
+        # backlog: newest audio received minus speaker evidence (not wall time: a feed that sends
+        # nothing for a while is not a slow diarizer)
+        newest = min(now, st.timeline.time_of(st.ring.end))
+        backlog = max(0.0, newest - st.timeline.time_of(st.diar_front)) * 1000
+        p["backlog"].append((round(now, 2), round(backlog, 1)))
+        fs = self.fusion.streams.get(sid)
+        if fs is None:
+            return
+        if p["adapt"] is not None:
+            v = p["adapt"].update(now)
+            if v is not None and v != fs.max_wait_ms:
+                log.info("[%s] fusion max_wait %d -> %d ms (diarizer lag p95 over 60 s)", sid, fs.max_wait_ms, v)
+                fs.max_wait_ms = v
+                p["max_wait"].append((round(now, 2), v))
+        if p["dog"] is not None and p["dog"].sample(now, backlog, fs.max_wait_ms):
+            p["warnings"].append(round(now, 2))
+            self._notice("Speaker labels are falling behind on this CPU (the diarizer is slower than "
+                         "the audio). For faster labels use the gpu profile (--profile gpu).")
+
+    def _notice(self, text: str) -> None:
+        log.warning("%s", text)
+        if self.on_notice is not None:
+            try:
+                self.on_notice(text)
+            except Exception:
+                log.exception("notice callback failed")
+        else:
+            self.notices.append(text)
 
     # ---- main loop -------------------------------------------------------------------------
     def _to_sinks(self, ev) -> None:
@@ -769,6 +967,17 @@ class Engine:
             detail["echo_muted"] = round(st.echo.echo_frames / st.echo.frames, 3)
         if st.diar is not None and st.diar.step_ms:
             detail["diar_ms"] = round(float(np.median(st.diar.step_ms[-50:])), 1)
+        if st.dgate is not None:
+            g = st.dgate
+            detail.update(diar_skipped_s=round(g.skipped_samples / SR, 2), diar_skip_runs=g.n_skip_runs,
+                          diar_steps_skipped=g.skipped_samples // (self.s.diar.chunk_len * 1280))
+        if fs is not None and not fs.local:
+            detail.update(max_wait_ms=fs.max_wait_ms, skip_overlap_words=fs.n_skip_overlap,
+                          skip_overlap_ms=round(fs.skip_overlap_s * 1000, 1), skip_guesses=fs.n_skip_guesses)
+        if st.pacing is not None:
+            if st.pacing["backlog"]:
+                detail["diar_backlog_ms"] = st.pacing["backlog"][-1][1]
+            detail["diar_backlog_warnings"] = len(st.pacing["warnings"])
         state = st.state if st.state in ("starting", "attached", "detached", "paused", "stopped") else "attached"
         if st.paused:
             state = "paused"
@@ -808,6 +1017,8 @@ class Engine:
                     self.fusion.tick(sid, st.timeline.time_of(st.asr_cursor))
                 if time.monotonic() - last_status >= 1.0:
                     last_status = time.monotonic()
+                    for sid, st in items:
+                        self._pace(sid, st)
                     for _, st in items:
                         self._to_sinks(self.status(st))
                 done = not self.persistent and all(st.asr_done and st.diar_done for _, st in items)
@@ -835,6 +1046,10 @@ class Engine:
             self.fusion.on_diar(sid, frames)
             if self.speakers is not None:
                 self.speakers.on_diar(sid, frames)
+        elif kind == "diar_skip":
+            self.fusion.on_skip(item[1], item[2], item[3])
+        elif kind == "diar_cover":
+            self.fusion.on_cover(item[1], item[2])
         elif kind == "names":
             self._to_sinks(item[1])
         elif kind == "state":

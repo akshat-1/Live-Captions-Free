@@ -255,7 +255,66 @@ def run_engine_on_file(settings, path: str, log_path: str, speed: float, start: 
         d = next(st.diar for st in eng.streams.values() if st.diar is not None)
         info["diar_step_ms_p50"] = round(float(np.median(d.step_ms)), 1) if d.step_ms else None
         info["diar_step_ms_p95"] = round(float(np.percentile(d.step_ms, 95)), 1) if d.step_ms else None
+        info["diar_steps"] = len(d.step_ms)
+    st = next(iter(eng.streams.values()), None)
+    if st is not None and st.diar is not None:
+        info["g2b"] = g2b_info(eng, st)
     return M.load_events(log_path), info
+
+
+def g2b_info(eng, st) -> dict:
+    """Milestone G2b numbers for one stream: pause gating, skipped-audio overlaps, lag, backlog,
+    the adaptive wait and the watchdog."""
+    out: dict = {"gate_on": st.dgate is not None, "adaptive_on": eng.adaptive_on, "pins": eng.pins,
+                 "diar_threads": eng.s.diar.num_threads,
+                 "allow_spinning": getattr(st.diar, "allow_spinning", None),
+                 "diar_provider": getattr(st.diar, "provider_in_use", None),
+                 "audio_s": round(st.ring.end / SR, 2)}
+    if st.dgate is not None:
+        g = st.dgate
+        out.update(skipped_s=round(g.skipped_samples / SR, 2), skip_runs=g.n_skip_runs,
+                   steps_skipped=g.skipped_samples // (eng.s.diar.chunk_len * 1280),
+                   skips=[(round(a, 3), round(b, 3)) for a, b in st.diar_skips])
+    fs = eng.fusion.streams.get(st.source.stream_id)
+    if fs is not None:
+        out.update(words_overlapping_diar_skip=fs.n_skip_overlap,
+                   word_ms_overlapping_diar_skip=round(fs.skip_overlap_s * 1000, 1),
+                   guesses_caused_by_diar_skip=fs.n_skip_guesses, max_wait_final_ms=fs.max_wait_ms)
+    p = st.pacing
+    if p is not None:
+        stale, lag, bl = list(p["stale"]), list(p["lag"]), list(p["backlog"])
+        out["lag_ms"] = M._summary([x * 1000 for x in lag])
+        out["staleness_ms"] = M._summary([x * 1000 for x in stale])
+        out["backlog_ms"] = M._summary([b for _, b in bl])
+        start = eng.s.fusion.max_wait_ms
+        changes = list(p["max_wait"])
+        out["max_wait_ms_series"] = [(0.0, start)] + changes
+
+        def mw(t):
+            v = start
+            for tc, val in changes:
+                if tc <= t:
+                    v = val
+            return v
+        runs, cur = [], None
+        for t, b in bl:
+            if b > mw(t):
+                cur = [t, t] if cur is None else [cur[0], t]
+            elif cur is not None:
+                runs.append(cur)
+                cur = None
+        if cur is not None:
+            runs.append(cur)
+        out["above_max_wait"] = {"periods": len(runs), "total_s": round(sum(b - a + 1 for a, b in runs), 1),
+                                 "longest_s": round(max([b - a + 1 for a, b in runs] or [0]), 1)}
+        if bl:
+            t_end = bl[-1][0]
+            last = [(t, b) for t, b in bl if t >= t_end - 300]
+            from lcf.fusion.pacing import BacklogWatchdog
+            out["backlog_slope_last5min_ms_per_s"] = round(BacklogWatchdog.slope(last), 3)
+        out["backlog_warnings"] = list(p["warnings"])
+        out["backlog_series"] = bl                  # (session s, ms) once a second: to judge warnings
+    return out
 
 
 def score_clip(events: list, rttm: str, start: float | None) -> dict:
