@@ -1,0 +1,189 @@
+# G2b gate — round 2 (fixed 2026-12-05, committed before any round-2 code or run)
+
+Round 1 (below) ended with the battery test: on battery `auto-cpufreq` caps this i5-13420H at
+~2.1 GHz with turbo off, the CPU diarizer falls behind, and nearly every word got a guessed
+speaker (pin-spin 97.9 %, pin-nospin 98.5 % guessed; pin-nospin also lost 2,764 blocks).
+Round 2 adds a safeguard and makes pinning + spinning depend on the power source.
+Verdicts are computed only from this file. Changes after the first round-2 run are added as
+dated amendments, never edited in place.
+
+## What ships (two independent switches, two commits)
+
+**(a) Safeguard** — `[diar] safeguard = on` (default), active on every real-time source,
+independent of `[fusion] adaptive_wait` (which stays available, default off, like pause gating).
+
+* Backlog = newest audio received − end of speaker evidence (frames or skipped spans), sampled
+  every 1 s.
+* **Warning:** when the backlog is above `max_wait` in at least 20 of the last 25 samples and
+  rising over them (least-squares slope > 0), or at any skip-ahead; at most once per 5 min.
+  The notice offers a one-click switch to the GPU for speaker labels (the `gpu` profile).
+* **Skip-ahead:** when the backlog passes `[diar] max_backlog_s` (default 10 s), the diarizer jumps
+  to the newest audio (keeps the last 1 s), through the existing cut mapping
+  (`diar_segments` / `diar_to_ring`) and a `diar_skip` coverage event. The diarizer is not reset.
+* Words overlapping a skipped span get the explicit unknown label `SPEAKER_??` (flag `unknown`),
+  never a guess. While the backlog is above `max_wait`, fusion does not guess at `max_wait`; it
+  waits until `max_backlog_s + 2 s` (by then real frames or a skip have arrived).
+* The diarizer never causes a lost block: it reads at most 1 s at a time, so the skip check runs
+  long before the 30 s ring buffer could overrun.
+* After any skip-ahead the speaker identifier withdraws all names on that stream (automatic and
+  user-given) and assigns a saved name again only when a fingerprint made from speech *after* the
+  skip matches at full confidence (similarity ≥ `early_threshold` 0.50 and `margin` 0.05 ahead of
+  the next voice — the strict first-decision bar).
+
+**(b) Pinning + spinning on AC only** — `[diar] pin_cores = auto`, `allow_spinning = auto`:
+diarizer pinned to one thread per performance core and ONNX Runtime spinning on when the laptop is
+on mains power (or the power source is unknown); not pinned and spinning off on battery. Checked
+every 2 s; on a change the diarizer's ONNX session is rebuilt in the background and swapped in
+between two steps (its speaker state lives outside the session, so labels continue).
+
+## Per-word flags (every report)
+Every committed word carries `t0`, `t1`, `speaker`, `guessed` (speaker guessed at `max_wait` when it
+was first shown) and `unknown` (in a skipped span). Every report lists them (`words` in the JSON).
+
+## AC gate (per run; ES2004a in real time + 3 min noise + 3 min music, `gpu-lite`)
+
+Primary:
+
+| check | pass |
+|---|---|
+| speaker-labelled line p95 (after word end) | ≤ 2.5 s |
+| diarizer backlog p95 | ≤ 2.5 s |
+| backlog trend: least-squares slope over the whole run | ≤ 1 ms/s (no upward trend) |
+| words with a guessed speaker | < 1.0 % |
+| word → speaker accuracy | ≥ 99.0 % |
+
+Also hard: 0 lost blocks, engine lag p95 < 300 ms, 0 words on noise + music.
+Reported only: diarizer step p50 / p95 and step p95 / step length, unknown %, warnings, names,
+caption WER, temperature, P-core clock, package energy (intel-rapl) and mean package power.
+A configuration passes only if **every** run of it passes, with at least 2 runs.
+
+## Battery gate (per run; ES2004a in real time, no noise/music, unplugged)
+
+| check | pass |
+|---|---|
+| lost blocks | 0 |
+| first warning | ≤ 30 s after the backlog first exceeds `max_wait` (2.5 s); none needed if it never does |
+| backlog max | ≤ `max_backlog_s` + 2 s = 12 s |
+| word → speaker accuracy on labelled words (not `SPEAKER_??`) | ≥ 97.0 % |
+| words with a guessed speaker | ≤ 1.0 % |
+| unknown % (`SPEAKER_??`) | reported |
+| wrong names / strangers named | 0 / 0 |
+| caption WER | ≤ mean WER of the round-2 AC `pin-spin` runs + 0.5 pt |
+| plug-in run: backlog after the charger is connected | < 2.5 s within 60 s of plug-in |
+
+* **Names:** each ES2004a run (battery and AC) uses a voice store enrolled from the first 600 s of
+  ES2004b (max speed, each diarizer label named after its majority reference speaker, as in
+  Gate 4a) **except FEE013** (the person with the most speech in ES2004a), who is the stranger.
+  Wrong name = a label named as someone who is not its majority reference speaker in that run, at
+  any time. Stranger named = any name on a label whose majority speaker is FEE013.
+* **Caption WER:** committed words of the meeting part against the AMI manual word transcript of
+  ES2004a (`ami_public_manual_1.6.2`, all four speakers merged by start time, punctuation tokens
+  dropped), lower case, punctuation stripped (`lcf.bench.wer.simple_norm`), one sequence per run.
+* Battery runs start at the charge given below and abort below 20 %.
+
+## Runs, in order
+
+Battery (each must be started by unplugging; the script waits):
+1. `batt-turbo-off`: auto-cpufreq default on battery (turbo off), start ≥ 90 %.
+2. `batt-turbo-on`: `sudo auto-cpufreq --turbo always` before, `--turbo auto` after; start ≥ 60 %.
+3. `batt-plugin`: turbo default; the charger is plugged in at minute 10 (time read from the
+   power-supply state, not assumed); start ≥ 45 %.
+
+AC (2 min cooldown before each):
+4. `pin-spin-r2-1`, `baseline-r2-1`, `pin-nospin-r2-1`, `pin-spin-r2-2`, `baseline-r2-2`,
+   `pin-nospin-r2-2`, `pin-spin-r2-3` (pin-spin ×3 interleaved with baseline ×2; pin-nospin ×2 for
+   the energy comparison). `baseline` = not pinned, spinning on (round-1 definition), safeguard on.
+5. `pin-spin-60min`: ES2004c + the first 21.1 min of ES2004d (60 min, same four people), AC gate
+   without the noise/music check.
+6. Spin vs no-spin energy: package energy (intel-rapl) per run and per audio minute, pin-spin vs
+   pin-nospin runs of step 4.
+7. Pause clip under the shipped default (gating off): post-pause accuracy ≥ `pauses-ungated` − 1.0 pt,
+   speaker changes after pauses not in the reference ≤ `pauses-ungated`, first word after every
+   pause retained (Amendment 1 rule).
+8. AMI subset (IS1009a, IS1009c, ES2004b, TS3003a), max speed, `baseline` vs shipped default:
+   word-weighted ≥ baseline − 0.3 pt, every meeting ≥ its baseline − 1.0 pt, guessed ≤ 0.1 %.
+9. If clean: the full 16 AMI meetings (reported against 93.7 %).
+10. Gate 4a under the shipped default: 0 wrong names, 0 strangers named.
+
+Recorded every second in every run: CPU package temperature, mean P-core clock, throttle events,
+other processes' CPU, power source; battery energy (battery runs); package energy (AC runs).
+
+**Not cited:** the round-1 17 % spin-vs-no-spin battery energy figure (it compares a run that
+dropped 2,764 blocks with one that did not).
+
+**Stop rule (unchanged):** if a change pushes accuracy below its threshold, fails the AMI-subset
+clean criteria or the pause-clip checks, or produces a wrong name, stop and report the trade-off
+table instead of shipping.
+
+---
+
+# Round 1 (2026-12-05, superseded for the battery and AC rules above; kept as written)
+
+## G2b gate — definition (fixed before the option-A runs, 2026-12-05)
+
+Option A: ship **diarizer pinned to the performance cores, ONNX Runtime spinning on** (`pin-spin`).
+Pause gating and the adaptive wait / watchdog stay available, default off.
+This file was written before any option-A run; verdicts are computed from it only.
+
+## What changed in the definition (and why)
+
+1. **Diarizer step check is relative to the step length.** Pass if
+   `p95(step time) / step length < 0.833` (= 0.40 s for the default 0.48 s step).
+   The old "< 0.40 s" was wrong for any other step length (the 0.96 s experiment).
+2. **A configuration passes only if every run of it passes, with at least 2 runs.**
+   One run is reported as "single-run result", never as pass. Run-to-run spread on this laptop
+   is large (P-core clock 2.3–4.0 GHz between runs; one 90 s slowdown in `all-2`).
+3. **Runs are not excluded.** A run with an outside slowdown or throttling counts. Its conditions
+   (temperature, clock, throttle events, other processes' CPU, power source, battery energy) are
+   recorded each second, so the cause can be shown, not to drop the run.
+4. **First word after a pause** is checked over *every* pause of the pause clip, against the
+   reference: for each pause, the first reference speech onset after it. Retained = a committed
+   word starting within ±0.5 s of that onset, with a speaker label (not `SPEAKER_??`), not guessed.
+   (Before, only pauses where the ungated run had a word in a 2 s window were checked: 12 of 18.)
+
+Unchanged thresholds (per run): guessed words < 1.0 %, word → speaker accuracy ≥ 99.0 %,
+speaker-labelled line p95 ≤ 2.5 s, engine lag p95 < 300 ms, 0 lost blocks, 0 words on noise and
+music, 0 words overlapping skipped pauses. Pause clip: post-pause accuracy ≥ ungated − 1.0 pt;
+speaker changes after pauses not in the reference ≤ ungated. AMI subset "clean": word-weighted ≥
+baseline − 0.3 pt, every meeting ≥ its baseline − 1.0 pt, guessed ≤ 0.1 %. Gate 4a: 0 wrong names,
+0 strangers named.
+
+## Heat test (AC)
+
+`pin-spin-2` (after the usual 2 min cooldown), then `pin-spin-hot-1`, `-hot-2`, `-hot-3` back to
+back with **no cooldown**: 4 full ES2004a runs, about 72 min of continuous load, heat-soaked.
+Pass: every one of the 4 runs passes the per-run gate. Recorded: per-second temperature, P-core
+clock, package throttle events.
+
+## Battery test (unplugged, started at ≥ 90 % charge)
+
+`pin-spin-batt` then `pin-nospin-batt`, full ES2004a each, cooldown 2 min. Battery energy used per
+run is read from `/sys/class/power_supply/BAT0/energy_now`. A run aborts below 20 % charge.
+
+* Pass: `pin-spin-batt` passes the per-run gate.
+* Decision rule, fixed now: if spinning uses **more than 10 %** more battery energy per run than
+  no spinning, spinning is turned on **only on AC power** (`allow_spinning = "auto"` = on when
+  plugged in, off on battery) — and then `pin-nospin-batt` must pass the gate too; if it does
+  not, I stop and report the trade-off instead of shipping.
+
+## Ship only if all of these pass
+
+1. `pin-spin` passes in every run: the existing `pin-spin` run, `pin-spin-2`, the 3 hot runs.
+2. Battery test as above.
+3. Pause clip under `pin-spin` (no gating): post-pause accuracy ≥ `pauses-ungated` − 1.0 pt,
+   speaker changes not in the reference ≤ `pauses-ungated`, first word after every pause retained.
+4. AMI subset (IS1009a, IS1009c, ES2004b, TS3003a): `pin-spin` clean against `baseline`.
+5. Gate 4a under `pin-spin`: 0 wrong names, 0 strangers named.
+
+Then the full 16 AMI meetings under `pin-spin` (reported against 93.7 %), and the
+diarizer-only / OpenVINO experiments (reported, no defaults).
+
+## Amendment 1 (2026-12-05, before any option-A run)
+
+Item 4's ±0.5 s window was wrong. Checked on the two existing pause-clip runs (both ungated and
+gated miss the *same* 6 of 18 pauses): the speech model's word start times trail the reference
+onsets by 0.6–0.85 s, and 2 reference onsets (66.6 s, 651.1 s) contain no transcribable word.
+New rule: window = [reference onset − 0.5 s, onset + 2.0 s]. A pause counts if the ungated
+baseline run (`pauses-ungated`) has a committed word in its window; it is retained if the tested run
+has a committed word in that window, with a speaker label, not guessed. Pauses where even the
+baseline has no word are listed, not counted.
