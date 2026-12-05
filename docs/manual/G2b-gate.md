@@ -138,6 +138,54 @@ Found with an enrolment attempt and a 90 s smoke run (deleted, not a measurement
 4. **Caption WER** uses only the part of the reference the run heard (only matters for a
    shortened run).
 
+## Amendment 4 (2026-12-05, after `batt-turbo-off` stopped the protocol; before any code change)
+
+`batt-turbo-off` (first measured round-2 run) failed: guessed 4.7 % (a safeguard bug: the no-guess
+hold was released as soon as the backlog fell after a skip-ahead, and words from just before the
+cut, already waiting ~11 s, were guessed at once), and 1 wrong name / stranger named (after a
+skip-ahead FEE013 matched FEE016's saved voice at 0.537 > 0.50 with margin; shown ~8 s). Unpinned on
+battery the diarizer step was 781 ms p50 (pinned, round 1: 489–541 ms). The run is kept and
+reported; the changes below apply from the next run on.
+
+**Guessing hold (any configuration).** The hold starts when the backlog exceeds `max_wait` or at any
+skip-ahead. While it holds, no word is guessed. It is released only when all of these hold:
+backlog ≤ 0.8 × `max_wait`; no waiting word has passed `max_wait`; every word that started before
+the end of the last cut has been committed (with real diarizer coverage or as `SPEAKER_??`); and
+coverage has reached past the last cut and up to `now − max_wait` (the fusion horizon). Words
+overlapping a cut are `SPEAKER_??`. Backstop for a diarizer that stops altogether: a word still
+waiting `max_backlog_s` + 30 s is committed as `SPEAKER_??` (never as a guess).
+
+**Pinning:** the diarizer and its ONNX Runtime workers are pinned to the performance cores on AC
+and on battery. Spinning: on AC only.
+
+**degraded_diarization** (per stream), entered at the first skip-ahead. While degraded:
+no automatic saved-name assignment (including restoring a user-given name); names are removed from
+captions committed from the cut on, and earlier captions keep the names they were shown with
+(names now carry `valid_from`: UIs, transcript and exports resolve a line's name by its start
+time); `SPEAKER_??` where speaker evidence is missing; a name is never carried over through a
+diarizer label reused across a cut; guessing is off; a notice says speaker labels are limited and
+offers plugging in or switching to the GPU (one click).
+
+**Leaving degraded_diarization** — the stream: no skip-ahead for ≥ 60 s and the backlog below 2.5 s
+continuously for ≥ 30 s. Then a label gets a saved name again only when, counted from the last
+skip-ahead: ≥ 10 s of clean voiced speech of that label; ≥ 2 fingerprints from separate pieces of
+that speech each have the same enrolled person as best match, each with similarity ≥
+`early_threshold` (0.50) and ≥ `margin` (0.05) ahead of the runner-up; and the label's combined
+fingerprint passes the same bar. Saved voices are not updated while degraded.
+
+**Tests before any hardware run (deterministic):** a word ending just before a cut, a word spanning
+a cut, a word just after a cut, cuts every 20 s, recovery once the simulated diarizer is real-time
+again. Every word gets real evidence or `SPEAKER_??`; guessed, wrong names, strangers named all 0.
+
+**Battery gate (per run, unchanged):** lost blocks 0; first warning ≤ 30 s after the backlog first
+exceeds `max_wait`; backlog max ≤ 12 s; labelled-word accuracy ≥ 97 %; guessed ≤ 1 %; wrong names 0;
+strangers named 0; unknown % reported. Caption WER reported (and compared with AC when AC runs
+exist). `batt-plugin` also: backlog < 2.5 s within 60 s of plug-in.
+
+**Order:** `batt-turbo-off`, `batt-turbo-on`, `batt-plugin` (battery → AC recovery). Stop at once on
+any wrong name, stranger named, lost block or guessed-speaker failure (and, as before, on accuracy
+or pause-clip failures). The AC runs start only after all three battery runs pass.
+
 ---
 
 # Round 1 (2026-12-05, superseded for the battery and AC rules above; kept as written)
