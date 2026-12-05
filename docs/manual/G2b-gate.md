@@ -115,6 +115,14 @@ dropped 2,764 blocks with one that did not).
 clean criteria or the pause-clip checks, or produces a wrong name, stop and report the trade-off
 table instead of shipping.
 
+## Amendment 2 (2026-12-05, while writing the code, before any round-2 run)
+
+The warning rule above ("above `max_wait` in 20 of the last 25 samples **and rising**") would never
+warn on a backlog that stays flat above `max_wait`, which the battery rule requires to warn.
+New rule: above `max_wait` in at least 20 of the last 25 samples (fewer samples at the start of a
+feed count as not above), **unless clearly recovering** (least-squares slope over those samples
+< −50 ms/s); or at any skip-ahead. Brief slips under 20 s still never warn.
+
 ---
 
 # Round 1 (2026-12-05, superseded for the battery and AC rules above; kept as written)
