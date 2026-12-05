@@ -275,8 +275,17 @@ def g2b_info(eng, st) -> dict:
         out.update(skipped_s=round(g.skipped_samples / SR, 2), skip_runs=g.n_skip_runs,
                    steps_skipped=g.skipped_samples // (eng.s.diar.chunk_len * 1280),
                    skips=[(round(a, 3), round(b, 3)) for a, b in st.diar_skips])
+    # round 2: safeguard skip-aheads, diarizer-caused drops, power-source switches, session swaps
+    out.update(safeguard_on=getattr(eng, "safeguard_on", None),
+               jumps=[(round(a, 3), round(b, 3)) for a, b in getattr(st, "diar_jumps", [])],
+               jumped_s=round(sum(b - a for a, b in getattr(st, "diar_jumps", [])), 2),
+               diar_dropped_blocks=getattr(st, "diar_dropped", 0) // 320,
+               power_events=list(getattr(eng, "power_events", [])),
+               diar_switches=list(getattr(st.diar, "switches", [])),
+               withdrawals=getattr(eng.speakers, "n_withdrawals", 0) if eng.speakers is not None else None)
     fs = eng.fusion.streams.get(st.source.stream_id)
     if fs is not None:
+        out["words_unknown"] = getattr(fs, "n_unknown", 0)
         out.update(words_overlapping_diar_skip=fs.n_skip_overlap,
                    word_ms_overlapping_diar_skip=round(fs.skip_overlap_s * 1000, 1),
                    guesses_caused_by_diar_skip=fs.n_skip_guesses, max_wait_final_ms=fs.max_wait_ms)

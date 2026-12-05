@@ -32,7 +32,13 @@ ALL16 = ["EN2002a", "EN2002b", "EN2002c", "EN2002d", "ES2004a", "ES2004b", "ES20
          "IS1009a", "IS1009b", "IS1009c", "IS1009d", "TS3003a", "TS3003b", "TS3003c", "TS3003d"]
 
 
+R2 = False          # --r2: round-2 variants (gate_g2b_r2.R2_VARIANTS), temporary empty voice store
+
+
 def settings_for(variant: str, extra: list[str]):
+    if R2:
+        from gate_g2b_r2 import settings_r2
+        return settings_r2(variant, extra, voices=None)
     over = merge(merge(OFF, VARIANTS[variant]), parse_set(extra))
     return load_settings(**merge(over, {"runtime": {"profile": "gpu-lite"}}))
 
@@ -125,13 +131,16 @@ def gate4a(a) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--variant", choices=sorted(VARIANTS), default="all")
+    ap.add_argument("--variant", default="all", help=f"round 1: {sorted(VARIANTS)}; --r2: default, baseline, pin-nospin")
+    ap.add_argument("--r2", action="store_true", help="round-2 variants (shipped default = 'default')")
     ap.add_argument("--set-name", default="subset")
     ap.add_argument("--meetings", nargs="+", default=["IS1009a", "IS1009c", "ES2004b", "TS3003a"])
     ap.add_argument("--set", action="append", default=[])
     ap.add_argument("--compare", metavar="SET_NAME")
     ap.add_argument("--gate4a", action="store_true")
     a = ap.parse_args()
+    global R2
+    R2 = a.r2
     import logging
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     if a.compare:
