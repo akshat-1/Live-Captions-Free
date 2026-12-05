@@ -321,6 +321,69 @@ The amendment-5 rows (`keep5`, `reset`, `syn20`) are kept as they are, marked as
 **Acceptance:** unchanged from amendment 6, with the block metric. `opt2` must reach ≥ 97 % on
 every pattern, with 0 wrong names, 0 strangers and 0 guessed. Otherwise stop and report.
 
+**Result (`4affee1`).** `opt2` failed: block accuracy 98.11 % (`batt-plugin`), 95.19 %
+(`batt-turbo-off`), 97.78 % (`batt-turbo-on`), 95.80 % (`syn10k5`). It had 0 wrong names,
+strangers and guessed words. `opt2` hit the stop rule and is not pursued. The bar is not moved, and
+the voice-match threshold is not lowered. The `as-is` rows with the fixed engine: 98.42 / 99.18 /
+99.31 / 99.21 %.
+
+## Amendment 8 (2026-12-06, after the amendment-7 replays; before any `keep5` rerun)
+
+**Candidate `keep5`, which becomes the engine default now:**
+- no diarizer restart at a skip-ahead (labels keep their numbers);
+- 5 s kept at each skip-ahead, capped at `max_backlog // 2`;
+- one restart, with fresh labels, when `degraded_diarization` ends (recovery).
+
+It is committed before the rerun. If it fails, the default goes back to `as-is` (1 s kept, no
+restart) and we ship that.
+
+**Why it is worth a rerun.** Amendment 6 replaced `keep5` because of the 82.6 % `batt-plugin` row.
+That row came from the replay's reading problem (amendment 7). The pre-fix `keep5` turbo rows were
+99.14 % and 99.41 %.
+
+**Replays.** `keep5` on `batt-plugin`, `batt-turbo-off`, `batt-turbo-on` (each run's cut times
+moved 4 s earlier at the far end, as in amendment 5) and on `syn10k5`. Engine `715b811` reading,
+plus this default.
+
+**Pre-registered conditions. `keep5` ships only if every one holds; otherwise we ship `as-is`:**
+1. **Block accuracy ≥ 97 %** on all four patterns.
+2. **No more than 1.0 pp below `as-is`.** The bars are fixed numbers taken from the `as-is` rows at
+   `4affee1`, on the block metric. They are not re-derived from any new `as-is` run and not
+   revisited after the results. A result exactly on the bar passes.
+
+   | pattern | `as-is` at `4affee1` | `keep5` must reach |
+   |---|---|---|
+   | `batt-plugin` | 98.42 % | ≥ 97.42 % |
+   | `batt-turbo-off` | 99.18 % | ≥ 98.18 % |
+   | `batt-turbo-on` | 99.31 % | ≥ 98.31 % |
+   | `syn10` (`as-is`) vs `syn10k5` (`keep5`) | 99.21 % | ≥ 98.21 % |
+3. **Unlabelled share at least 5 pp lower than `as-is`** on the three battery patterns:
+   - `batt-plugin` ≤ 7.681 % (`as-is` 12.681 %);
+   - `batt-turbo-off` ≤ 20.831 % (`as-is` 25.831 %);
+   - `batt-turbo-on` ≤ 23.03 % (`as-is` 28.03 %).
+4. **0 wrong names, 0 strangers named, 0 guessed words** on every pattern.
+5. **Hard name check.** No automatic saved name is emitted between the first skip-ahead and a clean
+   recovery (or the end of the file if there is no recovery). A name event is counted by its
+   emission time in file seconds, against the window [first cut start, recovery). One such name
+   fails `keep5`.
+
+**Reported per pattern:**
+- block accuracy;
+- the global one-to-one accuracy (the gate's original metric; close to the block number for
+  `keep5`, since labels stay at about 4 per block and only `batt-plugin` has a recovery block);
+- unknown %;
+- labels shown;
+- wrong names, strangers and guessed words;
+- names emitted in limited labels mode.
+
+**After a pass:** stop and hand back for the three live battery runs (`batt-turbo-off`,
+`batt-turbo-on`, `batt-plugin`), with the stop rule active. Any wrong name, stranger, lost block
+or guessed word halts them.
+
+**Known limit.** The fixed replay does not reproduce the live `batt-plugin` confusion
+(MEO015/MEE014). Live scored 94.6 % with 1 wrong name; the `as-is` replay scores 98.42 % with the
+same 12.681 % unlabelled. The live battery runs remain the real gate for that case.
+
 ---
 
 # Round 1 (2026-12-05, superseded for the battery and AC rules above; kept as written)
