@@ -363,9 +363,12 @@ plus this default.
    - `batt-turbo-on` ≤ 23.03 % (`as-is` 28.03 %).
 4. **0 wrong names, 0 strangers named, 0 guessed words** on every pattern.
 5. **Hard name check.** No automatic saved name is emitted between the first skip-ahead and a clean
-   recovery (or the end of the file if there is no recovery). A name event is counted by its
-   emission time in file seconds, against the window [first cut start, recovery). One such name
-   fails `keep5`.
+   recovery (or the end of the file if there is no recovery). A name event (`SpeakerNames` with
+   at least one name) is placed at the audio position when it is emitted: the end of the latest
+   committed word before it, in file seconds. In a max-speed replay `t_emit` is the wall clock, so
+   it cannot be used. The window is [first cut start, recovery). One such name fails `keep5`. On the
+   amendment-7 rows this gives 0 everywhere. As a control, opening the window to the end of the file
+   on `batt-plugin` `as-is` finds the post-recovery names (788 s onward).
 
 **Reported per pattern:**
 - block accuracy;
