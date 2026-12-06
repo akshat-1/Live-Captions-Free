@@ -267,7 +267,10 @@ class FusionStream:
                     self._place(pw, ws.speaker, ws.conf, guessed=False, overlap=ws.overlap)
                 elif self.allow_guess and not self.hold and late >= max_wait:
                     ws = self.timeline.word_speaker(pw.w.t0, pw.w.t1)
-                    self._place(pw, ws.speaker, ws.conf * 0.5, guessed=True, overlap=ws.overlap)
+                    if covered >= pw.w.t1:          # evidence covers the whole word: not a guess
+                        self._place(pw, ws.speaker, ws.conf, guessed=False, overlap=ws.overlap)
+                    else:
+                        self._place(pw, ws.speaker, ws.conf * 0.5, guessed=True, overlap=ws.overlap)
                 elif self.allow_guess and self.hold and late >= self.backstop_s:
                     self._place_unknown(pw)             # the diarizer stopped: unknown, never a guess
                 else:

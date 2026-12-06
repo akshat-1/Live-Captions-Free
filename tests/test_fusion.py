@@ -194,3 +194,25 @@ def test_activity_marker_hint_only_for_the_microphone():
     f.on_activity("mic", "m1", "start", 1.0, local=True)
     acts = [e for e in out if isinstance(e, Activity)]
     assert [(a.stream_id, a.speaker_hint) for a in acts] == [("r", None), ("mic", "You")]
+
+
+def test_a_word_fully_covered_by_frames_is_not_a_guess_when_the_margin_after_it_times_out():
+    # frames reach 1.0 s: the word [0.6, 0.9] is covered, but not word end + wait_after_word (1.2 s),
+    # and the utterance goes on. At max_wait the speaker comes from real evidence: not a guess.
+    f, out = make(FusionCfg(max_wait_ms=500))
+    f.on_diar("r", frames([(0, 1.0, 2)], 1.0))
+    f.on_asr("r", "u1", AsrUpdate(words([("covered", 0.6, 0.9), ("more", 1.3, 1.6)]), 1), now=1.0)
+    f.tick("r", 1.5)
+    w = [w for e in out if isinstance(e, Commit) for w in e.words if w.w == "covered"]
+    assert w and w[0].guessed is False and w[0].speaker == "SPEAKER_03"
+    assert f.streams["r"].n_guessed == 0
+
+
+def test_a_live_feed_holds_guesses_from_its_first_word():
+    from lcf.engine import Engine
+    from tests.test_safeguard import ASR, IndexDiar, PacedSource, ScheduleVAD
+    from lcf.config import load_settings
+    s = load_settings(diar={"pin_cores": "off"}, speakers={"enabled": False})
+    eng = Engine(s, [PacedSource(2.0)], [], asr=ASR(), diar_factory=lambda: IndexDiar(0.0),
+                 vad_factory=lambda: ScheduleVAD())
+    assert all(fs.paced for fs in eng.fusion.streams.values())

@@ -567,7 +567,9 @@ class Engine:
             self._sid_counts[base] = n + 1
             st.source.stream_id = sid
             self.streams[sid] = st
-            self.fusion.stream(sid, local=st.local, allow_guess=st.source.realtime)
+            fs = self.fusion.stream(sid, local=st.local, allow_guess=st.source.realtime)
+            # the no-guess hold applies from the first word, not only after the first backlog sample
+            fs.paced = fs.paced or st.pacing is not None
             if self._running:
                 self._start_source(st)
         return sid
