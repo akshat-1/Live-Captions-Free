@@ -92,7 +92,7 @@ if [ ! -f "$STAMP" ] || [ "$(cat "$STAMP")" != "$WANT" ]; then
     "$PY" -m ensurepip -q || die "$VENV has no pip; delete it and run again"
     PIP=("$PY" -m pip install)
   fi
-  "${PIP[@]}" -q -e ".$EXTRAS" || die "install failed (see above)"
+  PYTHONWARNINGS=ignore "${PIP[@]}" -q -e ".$EXTRAS" || die "install failed (see above)"
   echo "$WANT" > "$STAMP"
 fi
 

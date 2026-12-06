@@ -66,7 +66,9 @@ $Want = (Get-FileHash pyproject.toml -Algorithm SHA256).Hash
 if (-not (Test-Path $Stamp) -or (Get-Content $Stamp -Raw).Trim() -ne $Want) {
     Say "installing Live-Captions-Free with the caption bar (first run takes a few minutes)"
     & $Py -m pip install -q --upgrade pip
+    $env:PYTHONWARNINGS = "ignore"        # setuptools' notices about editable installs
     & $Py -m pip install -q -e ".[overlay]"
+    Remove-Item Env:PYTHONWARNINGS
     if ($LASTEXITCODE -ne 0) { Die "install failed (see above)" }
     Set-Content -Path $Stamp -Value $Want
 }
