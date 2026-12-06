@@ -4,6 +4,7 @@
 #   .\start.bat -Cpu | -Gpu      force CPU or GPU (default: GPU if the CUDA build is installed, else CPU)
 #   .\start.bat -SetupOnly       only install + download models
 #   .\start.bat -NoOverlay       service only (use the browser extension / lcf-ctl)
+#   .\start.bat -SkipChecks      skip the system checks (lcf-doctor) during setup
 #   .\start.bat -DaemonArgs "--mic"   extra arguments for lcf-daemon
 #
 # Environment: LCF_VENV (default .venv), LCF_PYTHON (interpreter to use).
@@ -12,6 +13,7 @@ param(
     [switch]$Gpu,
     [switch]$SetupOnly,
     [switch]$NoOverlay,
+    [switch]$SkipChecks,
     [string]$DaemonArgs = ""
 )
 $ErrorActionPreference = "Continue"   # native tools report through $LASTEXITCODE
@@ -36,6 +38,13 @@ if (-not (Test-Path $Py)) {
             & $exe @rest -c $check 2>$null
             if ($LASTEXITCODE -eq 0) { $base = $c; break }
         } catch { }
+    }
+    if ($base -and -not $SkipChecks) {        # first run: check the system before installing anything
+        $exe = $base[0]; $rest = @($base | Select-Object -Skip 1)
+        $pf = @("-m", "lcf.doctor", "--stage", "preflight")
+        if ($Gpu) { $pf += "--gpu" }
+        & $exe @rest @pf
+        if ($LASTEXITCODE -ne 0) { Die "the system check failed (see above). Fix the FAIL items, or run with -SkipChecks." }
     }
     if ($base) {
         $exe = $base[0]; $rest = @($base | Select-Object -Skip 1)
@@ -80,6 +89,13 @@ if ($Mode -eq "cpu") {
     & "$Bin\lcf-models.exe" fetch
 }
 if ($LASTEXITCODE -ne 0) { Die "model download failed (check your internet connection and re-run)" }
+$Checked = Join-Path $Venv ".lcf-checked"
+if (-not $SkipChecks -and ($SetupOnly -or -not (Test-Path $Checked))) {
+    Say "checking the system"
+    & "$Bin\lcf-doctor.exe" --no-network
+    if ($LASTEXITCODE -ne 0) { Die "the system check failed (see above). Fix the FAIL items, or run with -SkipChecks." }
+    New-Item -ItemType File -Force $Checked | Out-Null
+}
 if ($SetupOnly) { Say "setup done. Run .\start.bat to launch."; exit 0 }
 
 # 5. Launch: service in its own window (unless one is running), caption bar in front -------------

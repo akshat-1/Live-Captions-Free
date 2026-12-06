@@ -81,13 +81,40 @@ has not been tested on real machines as much yet.
 
 ## Quick start
 
+Download the file for your system from the [latest release](https://github.com/akshat-1/Live-Captions-Free/releases/latest)
+and unpack it, or clone the repository:
+
+| Linux | macOS | Windows |
+|---|---|---|
+| `Live-Captions-Free-<version>-linux.tar.gz` | `Live-Captions-Free-<version>-macos.tar.gz` | `Live-Captions-Free-<version>-windows.zip` |
+
 ```bash
 git clone https://github.com/akshat-1/Live-Captions-Free.git
 cd Live-Captions-Free
 ```
 
-One script sets everything up on the first run (Python environment, packages, ~1.1 GB of models)
-and then starts the captioning service and the caption bar. Later runs just launch.
+The downloads don't contain the models (~1.1 GB on the CPU, ~2 GB with a GPU). The first run
+downloads them from Hugging Face and GitHub, pinned to fixed versions and checked against their
+SHA-256. An interrupted download resumes on the next run. `SHA256SUMS.txt` in the release checks
+the release files themselves (`sha256sum -c SHA256SUMS.txt`).
+
+One script sets everything up on the first run (Python environment, packages, models) and then
+starts the captioning service and the caption bar. Later runs just launch.
+
+**System check.** Before installing anything, the script checks the system and stops with a clear
+message if something would not work. It checks:
+- the operating system version;
+- Python;
+- processor and memory;
+- disk space;
+- the internet connection;
+- audio capture;
+- the NVIDIA GPU and its driver.
+
+After setup it checks the installed packages, the GPU runtime (it starts a real GPU session), the
+models, the configuration and the service port. Run the check any time with `lcf-doctor`
+(`.venv/bin/lcf-doctor`, Windows `.venv\Scripts\lcf-doctor.exe`; `--verify-models` also checks every
+model checksum, `--json` for scripts). Skip it with `--skip-checks` (Windows `-SkipChecks`).
 
 | | |
 |---|---|
@@ -108,7 +135,8 @@ If you prefer doing it by hand (any OS, CPU):
 ```bash
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[overlay]"
-lcf-models fetch --cpu-only
+lcf-models fetch --cpu-only   # resumable, checksummed; lcf-models verify checks them later
+lcf-doctor              # system check
 lcf-daemon --cpu        # terminal 1: the captioning service (keeps the models loaded)
 lcf-overlay             # terminal 2: the floating caption bar
 ```
@@ -456,6 +484,10 @@ Known limits: up to **4 simultaneous speakers**; two very similar voices are som
 are recognised again); the numbers above are for English — other languages use smaller models.
 
 ## Troubleshooting
+
+Start with **`lcf-doctor`**: it checks the system, the packages, the GPU runtime and the models, and
+says how to fix each problem. If models are damaged, `lcf-models verify` names the bad files and
+`lcf-models fetch` downloads them again.
 
 <details>
 <summary><b>"address already in use" / the bar says "Captions are off"</b></summary>

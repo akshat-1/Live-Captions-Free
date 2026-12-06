@@ -1,0 +1,110 @@
+{
+ "_comment": "Model files lcf-models downloads: pinned revisions, sizes and SHA-256. Regenerate only together with a code change that needs new models.",
+ "revisions": {
+  "csukuangfj2/sherpa-onnx-nemotron-speech-streaming-en-0.6b-160ms-int8-2026-04-25": "237e551abd7a411ef92d3595454d9f6ab5fe7d6c",
+  "csukuangfj2/sherpa-onnx-nemotron-speech-streaming-en-0.6b-160ms-2026-04-25": "9660703a1289d5b5c0c6470ced80eb52096fc740",
+  "cgus/diar_streaming_sortformer_4spk-v2.1-onnx": "6418561696a11506e38eb0babd64d7d1081554d5"
+ },
+ "assets": {
+  "nemotron-160ms-int8": [
+   {
+    "url": "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-speech-streaming-en-0.6b-160ms-int8-2026-04-25/resolve/237e551abd7a411ef92d3595454d9f6ab5fe7d6c/encoder.int8.onnx",
+    "path": "encoder.int8.onnx",
+    "size": 652916849,
+    "sha256": "71111f61b18e1e65e01e369434a5c0434868d2f44892742ae54240600c681209"
+   },
+   {
+    "url": "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-speech-streaming-en-0.6b-160ms-int8-2026-04-25/resolve/237e551abd7a411ef92d3595454d9f6ab5fe7d6c/decoder.int8.onnx",
+    "path": "decoder.int8.onnx",
+    "size": 7257753,
+    "sha256": "0be9702c2f427a2b6bb241d298e0d3836a558de1f5b9fd3018f1cce6e2b3fa98"
+   },
+   {
+    "url": "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-speech-streaming-en-0.6b-160ms-int8-2026-04-25/resolve/237e551abd7a411ef92d3595454d9f6ab5fe7d6c/joiner.int8.onnx",
+    "path": "joiner.int8.onnx",
+    "size": 1735862,
+    "sha256": "a35eac38a22ebceb04d230ed7afe0d68f446ba6914a036b97f14fece95967e23"
+   },
+   {
+    "url": "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-speech-streaming-en-0.6b-160ms-int8-2026-04-25/resolve/237e551abd7a411ef92d3595454d9f6ab5fe7d6c/tokens.txt",
+    "path": "tokens.txt",
+    "size": 8952,
+    "sha256": "dc0b4584ab2e4ddbf888425c076c61b736e7356a015250db7d307e6f1a8188ff"
+   },
+   {
+    "url": "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-speech-streaming-en-0.6b-160ms-int8-2026-04-25/resolve/237e551abd7a411ef92d3595454d9f6ab5fe7d6c/test_wavs/0.wav",
+    "path": "test_wavs/0.wav",
+    "size": 212044,
+    "sha256": "6bc58a4efdf20daac252b6b1502632601a71efe0308f6757dc1eda34891a7e4f"
+   },
+   {
+    "url": "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-speech-streaming-en-0.6b-160ms-int8-2026-04-25/resolve/237e551abd7a411ef92d3595454d9f6ab5fe7d6c/test_wavs/1.wav",
+    "path": "test_wavs/1.wav",
+    "size": 534924,
+    "sha256": "5143a6ba93c4b274e2c4ac22deb75c2c48936c853f0519add1de828b6c79cc5a"
+   },
+   {
+    "url": "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-speech-streaming-en-0.6b-160ms-int8-2026-04-25/resolve/237e551abd7a411ef92d3595454d9f6ab5fe7d6c/test_wavs/trans.txt",
+    "path": "test_wavs/trans.txt",
+    "size": 449,
+    "sha256": "b9ac44e7b794abb1a2d5faf0005e98a665971e7ac2ed15435832cc34edaa9100"
+   }
+  ],
+  "nemotron-160ms-fp32": [
+   {
+    "url": "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-speech-streaming-en-0.6b-160ms-2026-04-25/resolve/9660703a1289d5b5c0c6470ced80eb52096fc740/encoder.onnx",
+    "path": "encoder.onnx",
+    "size": 42034777,
+    "sha256": "b46566b6deb00ad97da0c12bd119ee86e2bc89055c60bf8eba1f2dba205a50ef"
+   },
+   {
+    "url": "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-speech-streaming-en-0.6b-160ms-2026-04-25/resolve/9660703a1289d5b5c0c6470ced80eb52096fc740/encoder.data",
+    "path": "encoder.data",
+    "size": 2436567040,
+    "sha256": "44f65771e1570546f61106b3d0c604a60b398d061476fda8042bb05432601bd4"
+   },
+   {
+    "url": "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-speech-streaming-en-0.6b-160ms-2026-04-25/resolve/9660703a1289d5b5c0c6470ced80eb52096fc740/decoder.onnx",
+    "path": "decoder.onnx",
+    "size": 28883664,
+    "sha256": "17614cc0415d49daefd63cd91cb3415af046fa5a487c2049def68f51a667d6fe"
+   },
+   {
+    "url": "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-speech-streaming-en-0.6b-160ms-2026-04-25/resolve/9660703a1289d5b5c0c6470ced80eb52096fc740/joiner.onnx",
+    "path": "joiner.onnx",
+    "size": 6894757,
+    "sha256": "d4ef2398e4b19cb166c0c12f03cb20333e4d359d63c5fd8cf965c0649c1d0d03"
+   },
+   {
+    "url": "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-speech-streaming-en-0.6b-160ms-2026-04-25/resolve/9660703a1289d5b5c0c6470ced80eb52096fc740/tokens.txt",
+    "path": "tokens.txt",
+    "size": 8952,
+    "sha256": "dc0b4584ab2e4ddbf888425c076c61b736e7356a015250db7d307e6f1a8188ff"
+   }
+  ],
+  "sortformer": [
+   {
+    "url": "https://huggingface.co/cgus/diar_streaming_sortformer_4spk-v2.1-onnx/resolve/6418561696a11506e38eb0babd64d7d1081554d5/diar_streaming_sortformer_4spk-v2.1.onnx",
+    "path": "diar_streaming_sortformer_4spk-v2.1.onnx",
+    "size": 492242946,
+    "sha256": "82b9c735e1cfc6b36b4ff8a994d9a0573e922d0e80a58a8553b2c58f7aff0c00"
+   }
+  ],
+  "speaker-emb": [
+   {
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/nemo_en_titanet_small.onnx",
+    "path": "nemo_en_titanet_small.onnx",
+    "size": 40257283,
+    "sha256": "ad4a1802485d8b34c722d2a9d04249662f2ece5d28a7a039063ca22f515a789e"
+   }
+  ],
+  "silero": [
+   {
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
+    "path": "silero_vad.onnx",
+    "size": 643854,
+    "sha256": "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"
+   }
+  ]
+ }
+}

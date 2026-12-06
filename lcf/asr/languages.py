@@ -10,7 +10,6 @@ import json
 import os
 import shutil
 import tarfile
-import urllib.request
 from pathlib import Path
 
 
@@ -71,14 +70,8 @@ def install(settings, code: str, progress=None) -> Path:
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True)
     arc = tmp / "model.tar.bz2"
-    with urllib.request.urlopen(url) as r, open(arc, "wb") as f:
-        total = int(r.headers.get("Content-Length") or 0)
-        done = 0
-        while chunk := r.read(1 << 20):
-            f.write(chunk)
-            done += len(chunk)
-            if progress and total:
-                progress(done / total)
+    from lcf.download import download
+    download(url, arc, progress=(lambda d, t: t and progress(d / t)) if progress else None)   # retries, resume
     with tarfile.open(arc, "r:bz2") as t:          # strip the archive's top folder
         for m in t.getmembers():
             parts = Path(m.name).parts[1:]

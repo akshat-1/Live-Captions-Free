@@ -1,0 +1,61 @@
+# Changelog
+
+## 0.2.0 (2026-12-06)
+
+**Install and setup**
+- Release downloads for Linux, macOS and Windows, plus the Firefox and Chrome extensions, with
+  `SHA256SUMS.txt`. Model weights are not included: setup downloads them.
+- `lcf-doctor` system check. It runs before setup (standard library only) and after it, and the
+  start scripts run it automatically. It checks:
+  - the operating system and its version;
+  - Python 3.11 or 3.12, 64-bit;
+  - the processor and AVX2;
+  - memory;
+  - disk space;
+  - write access;
+  - the internet connection to the download sites;
+  - audio capture (PipeWire, WASAPI, ScreenCaptureKit);
+  - the NVIDIA GPU, driver and free memory;
+  - Python packages;
+  - ONNX Runtime, starting a real GPU session;
+  - ffmpeg and Qt;
+  - models;
+  - the configuration and device profile;
+  - the service port.
+
+  Each problem comes with how to fix it, and `--json` gives machine-readable output.
+- Model downloads are pinned to fixed revisions and checked against their SHA-256. They retry with
+  back-off, resume after an interruption, show progress and check disk space before starting.
+  `HF_ENDPOINT` points them at a Hugging Face mirror. `lcf-models verify` checks installed models.
+- `start.sh` works in virtual environments made by uv, which have no pip.
+
+**Less GPU memory (device profiles)**
+- The speech model uses its own ONNX Runtime runner. GPU memory is 2.0 GB with the `gpu` profile and
+  1.5 GB with `gpu-lite` (speaker model on the CPU), down from 2.9 GB.
+
+**Weak or battery-powered CPUs (`gpu-lite`)**
+- The CPU speaker model is pinned to the performance cores. ONNX Runtime busy-waiting is on only on
+  mains power.
+- A safeguard for speaker labels that fall behind a live feed:
+  - no guessed speakers;
+  - past 10 s behind, it skips ahead, keeping 5 s of audio (skipped words show `SPEAKER_??`);
+  - a "limited labels" mode with saved names off and a notice offering to plug in or use the GPU;
+  - a strict rule for leaving that mode;
+  - then a single restart with fresh labels.
+- Names are checked while shown, and never rewritten on earlier lines.
+- Measured results and known limits: `docs/results.md` (G2b) and `docs/manual/G2b-gate.md`.
+
+**Languages**
+- Switching languages loads the new model in the background. Used models stay loaded
+  (configurable), and preloading is optional.
+
+## 0.1.0 (2026-12-03)
+
+Milestones 1–4 on Linux, Windows and macOS:
+- live captions with speaker labels;
+- the caption bar and browser extension;
+- speaker names;
+- custom words;
+- the echo guard;
+- caption languages;
+- the transcript panel.

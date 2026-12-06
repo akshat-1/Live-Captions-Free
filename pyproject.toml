@@ -1,6 +1,6 @@
 [project]
 name = "lcf"
-version = "0.1.0"
+version = "0.2.0"
 description = "Live-Captions-Free: local, real-time, multi-speaker captioning engine"
 requires-python = ">=3.11,<3.13"
 license = { text = "MIT" }
@@ -42,6 +42,7 @@ lcf-models = "lcf.cli.models:main"
 lcf-daemon = "lcf.cli.daemon:main"
 lcf-ctl = "lcf.cli.ctl:main"
 lcf-overlay = "lcf.cli.overlay:main"
+lcf-doctor = "lcf.doctor:cli"
 
 [build-system]
 requires = ["setuptools>=68"]
@@ -51,7 +52,7 @@ build-backend = "setuptools.build_meta"
 include = ["lcf*"]
 
 [tool.setuptools.package-data]
-lcf = ["py.typed"]
+lcf = ["py.typed", "models_manifest.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

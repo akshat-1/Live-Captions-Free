@@ -34,3 +34,6 @@ drain_job.cmd
 train_job_4gpu_rl.cmd
 
 extension/dist/
+
+# release builds (scripts/make_release.py)
+dist/
