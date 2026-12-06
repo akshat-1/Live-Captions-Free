@@ -38,7 +38,7 @@ PLATFORMS = {
 INSTALL = {
     "linux": """Live-Captions-Free {v} for Linux (x86-64)
 
-1. Requirements: Python 3.11 or 3.12 (or uv), PipeWire (default on current distributions),
+1. Requirements: Python 3.11, 3.12 or 3.13 (or uv), PipeWire (default on current distributions),
    ~4 GB free disk space, internet for the first setup only.
    Optional: an NVIDIA GPU (2 GB free memory) - see README "Setup with an NVIDIA GPU".
 2. In this folder run:   ./start.sh
@@ -48,7 +48,7 @@ INSTALL = {
 """,
     "macos": """Live-Captions-Free {v} for macOS 13+ (Apple Silicon or Intel)
 
-1. Requirements: Python 3.11 or 3.12 (brew install python@3.12) or uv, ~3 GB free disk space,
+1. Requirements: Python 3.11, 3.12 or 3.13 (brew install python@3.12) or uv, ~3 GB free disk space,
    internet for the first setup only.
 2. In Terminal, in this folder:   ./start.sh
    The first run checks the system (lcf-doctor), installs into .venv, downloads the models
@@ -58,7 +58,7 @@ INSTALL = {
 """,
     "windows": """Live-Captions-Free {v} for Windows 11 (or Windows 10 build 20348+), x64
 
-1. Requirements: Python 3.11 or 3.12 from python.org ("Add python.exe to PATH") or
+1. Requirements: Python 3.11, 3.12 or 3.13 (64-bit) from python.org ("Add python.exe to PATH") or
    "winget install Python.Python.3.12", ~4 GB free disk space, internet for the first setup only.
    Optional: an NVIDIA GPU (2 GB free memory).
 2. Double-click start.bat (or run it from a terminal).

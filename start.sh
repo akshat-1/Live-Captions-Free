@@ -32,7 +32,7 @@ say() { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 OS=$(uname -s)
 
-# 1. Python 3.11 / 3.12 environment ------------------------------------------------------------
+# 1. Python 3.11 - 3.13 environment ------------------------------------------------------------
 VENV=${LCF_VENV:-}
 if [ -z "$VENV" ]; then
   if [ -d .venv-lcf ]; then VENV=.venv-lcf; else VENV=.venv; fi
@@ -41,8 +41,8 @@ PY=$VENV/bin/python
 if [ ! -x "$PY" ]; then
   BASE=${LCF_PYTHON:-}
   if [ -z "$BASE" ]; then
-    for c in python3.12 python3.11 python3; do
-      if command -v "$c" >/dev/null && "$c" -c 'import sys; sys.exit(not (3,11) <= sys.version_info[:2] <= (3,12))'; then
+    for c in python3.12 python3.13 python3.11 python3; do
+      if command -v "$c" >/dev/null && "$c" -c 'import sys; sys.exit(not (3,11) <= sys.version_info[:2] <= (3,13))'; then
         BASE=$(command -v "$c"); break
       fi
     done
@@ -64,7 +64,7 @@ if [ ! -x "$PY" ]; then
     uv venv --python 3.12 "$VENV"
     "$VENV/bin/python" -m ensurepip -q 2>/dev/null || uv pip install --python "$VENV/bin/python" -q pip
   else
-    die "Python 3.11 or 3.12 is needed. Install it (macOS: brew install python@3.12; Linux: your package manager), or install uv: https://docs.astral.sh/uv/"
+    die "Python 3.11, 3.12 or 3.13 is needed. Install it (macOS: brew install python@3.12; Linux: your package manager), or install uv: https://docs.astral.sh/uv/"
   fi
 fi
 

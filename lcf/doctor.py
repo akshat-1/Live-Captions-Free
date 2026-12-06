@@ -107,13 +107,13 @@ def check_python(r: Report, uv: bool = False) -> None:
     bits = 64 if sys.maxsize > 2 ** 32 else 32
     msg = f"{platform.python_version()} ({bits}-bit) at {sys.executable}"
     if bits != 64:
-        r.add("Python", FAIL, msg, "A 64-bit Python 3.11 or 3.12 is needed.")
-    elif (3, 11) <= tuple(v[:2]) <= (3, 12):
+        r.add("Python", FAIL, msg, "A 64-bit Python 3.11, 3.12 or 3.13 is needed.")
+    elif (3, 11) <= tuple(v[:2]) <= (3, 13):
         r.add("Python", OK, msg)
     else:
         hint = {"Windows": "winget install Python.Python.3.12",
                 "Darwin": "brew install python@3.12"}.get(platform.system(), "install python3.12 from your package manager")
-        r.add("Python", FAIL, msg, f"Python 3.11 or 3.12 is needed ({hint}), or install uv: https://docs.astral.sh/uv/")
+        r.add("Python", FAIL, msg, f"Python 3.11, 3.12 or 3.13 is needed ({hint}), or install uv: https://docs.astral.sh/uv/")
 
 
 def total_ram() -> int | None:

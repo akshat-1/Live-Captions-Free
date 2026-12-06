@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1 (2026-12-06)
+
+- Python 3.13 is supported (3.11, 3.12 and 3.13). Before, setup refused 3.13, so the Windows
+  build did not start on a computer with only Python 3.13 installed. The start scripts now also
+  find `py -3.13` / `python3.13`, and on Windows they skip a 32-bit Python.
+- CI tests Python 3.13 on Linux, Windows and macOS.
+
 ## 0.2.0 (2026-12-06)
 
 **Install and setup**
