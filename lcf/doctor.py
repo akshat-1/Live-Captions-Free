@@ -107,13 +107,16 @@ def check_python(r: Report, uv: bool = False) -> None:
     bits = 64 if sys.maxsize > 2 ** 32 else 32
     msg = f"{platform.python_version()} ({bits}-bit) at {sys.executable}"
     if bits != 64:
-        r.add("Python", FAIL, msg, "A 64-bit Python 3.11, 3.12 or 3.13 is needed.")
-    elif (3, 11) <= tuple(v[:2]) <= (3, 13):
+        r.add("Python", FAIL, msg, "A 64-bit Python 3.11 to 3.14 is needed.")
+    elif (3, 11) <= tuple(v[:2]) <= (3, 14):
         r.add("Python", OK, msg)
+    elif tuple(v[:2]) > (3, 14):
+        r.add("Python", FAIL, msg, "This Python is newer than the app supports: ONNX Runtime has no packages "
+              "for it yet. Install Python 3.14 (or 3.11-3.13) alongside it, or install uv: https://docs.astral.sh/uv/")
     else:
         hint = {"Windows": "winget install Python.Python.3.12",
                 "Darwin": "brew install python@3.12"}.get(platform.system(), "install python3.12 from your package manager")
-        r.add("Python", FAIL, msg, f"Python 3.11, 3.12 or 3.13 is needed ({hint}), or install uv: https://docs.astral.sh/uv/")
+        r.add("Python", FAIL, msg, f"Python 3.11 to 3.14 is needed ({hint}), or install uv: https://docs.astral.sh/uv/")
 
 
 def total_ram() -> int | None:
@@ -265,7 +268,7 @@ def check_disk(r: Report, gpu: bool, need_env: bool) -> None:
         need_env = False                # set up before: only updates
     want_env = ENV_GB if need_env else 0.0
     targets: dict = {}
-    for path, gb in ((existing_parent(ROOT), want_env), (existing_parent(mdir), want_models)):
+    for path, gb in ((existing_parent(venvs[0]), want_env), (existing_parent(mdir), want_models)):
         try:
             dev = os.stat(path).st_dev
         except OSError:
@@ -276,7 +279,8 @@ def check_disk(r: Report, gpu: bool, need_env: bool) -> None:
     for t in targets.values():
         msg = f"{t['free'] / GB:.1f} GB free on {t['path']}" + (f", setup needs ~{t['need']:.1f} GB" if t["need"] else "")
         if t["free"] < t["need"] * GB:
-            r.add("Disk space", FAIL, msg, "Free some space, or set LCF_MODELS_DIR to a folder on a bigger drive.")
+            r.add("Disk space", FAIL, msg, "Free some space, or put the models (LCF_MODELS_DIR) or the "
+                  "environment (LCF_VENV) in a folder on a bigger drive.")
         elif t["free"] < (t["need"] + 2) * GB:
             r.add("Disk space", WARN, msg, "Little space would be left after setup.")
         else:

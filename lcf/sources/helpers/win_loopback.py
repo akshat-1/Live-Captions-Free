@@ -54,6 +54,7 @@ class PROPVARIANT(Structure):
 
 class WAVEFORMATEX(Structure):
     _pack_ = 1
+    _layout_ = "ms"            # Windows layout; Python 3.14+ asks for it with _pack_ (older ones ignore it)
     _fields_ = [("wFormatTag", U16), ("nChannels", U16), ("nSamplesPerSec", U32), ("nAvgBytesPerSec", U32),
                 ("nBlockAlign", U16), ("wBitsPerSample", U16), ("cbSize", U16)]
 

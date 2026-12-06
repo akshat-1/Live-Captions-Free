@@ -1,8 +1,8 @@
 [project]
 name = "lcf"
-version = "0.2.1"
+version = "0.2.2"
 description = "Live-Captions-Free: local, real-time, multi-speaker captioning engine"
-requires-python = ">=3.11,<3.14"
+requires-python = ">=3.11,<3.15"
 license = "MIT"
 dependencies = [
     "numpy>=1.26",

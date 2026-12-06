@@ -5,7 +5,7 @@
 **Real-time, speaker-labelled captions for any video, call, stream or file — running entirely on your own computer.**
 
 ![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-informational)
-![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-blue)
+![Python](https://img.shields.io/badge/python-3.11%20to%203.14-blue)
 [![CI](https://github.com/akshat-1/Live-Captions-Free/actions/workflows/ci.yml/badge.svg)](https://github.com/akshat-1/Live-Captions-Free/actions/workflows/ci.yml)
 ![GPU](https://img.shields.io/badge/GPU-NVIDIA%2C%202%20GB%20VRAM%20used-76b900)
 ![Offline](https://img.shields.io/badge/cloud-none-success)
@@ -70,7 +70,7 @@ transcript storage all happen locally; no audio or text ever leaves your machine
 | Global shortcuts | KDE (`lcf-ctl install-shortcuts`) | built in (Ctrl+Alt+…) | — (use the bar's **•••** menu) |
 | GPU | NVIDIA with **~2 GB free** (1.5 GB: `gpu-lite`), CUDA 13 driver (optional) | CPU (NVIDIA GPU possible, untested) | CPU (Apple Silicon or Intel) |
 
-All systems: **Python 3.11, 3.12 or 3.13**, ~1.1 GB of disk for the CPU models (~2 GB with the GPU
+All systems: **Python 3.11 to 3.14**, ~1.1 GB of disk for the CPU models (~2 GB with the GPU
 models). `ffmpeg` is used when installed, otherwise a bundled copy.
 
 On the CPU, the speech model needs a reasonably fast multi-core CPU to keep up in real time; the
@@ -121,7 +121,7 @@ model checksum, `--json` for scripts). Skip it with `--skip-checks` (Windows `-S
 | Linux / macOS | `./start.sh` |
 | Windows | double-click `start.bat` (or run `.\start.bat` in a terminal) |
 
-It needs Python 3.11, 3.12 or 3.13 (or [uv](https://docs.astral.sh/uv/)). It runs on the CPU unless the
+It needs Python 3.11 to 3.14 (or [uv](https://docs.astral.sh/uv/)). It runs on the CPU unless the
 CUDA build of sherpa-onnx is installed (see the GPU setup below). Close the caption bar to stop everything. Options:
 `--cpu` / `--gpu`, `--setup-only`, `--no-overlay`, and `-- <lcf-daemon args>` (Windows: `-Cpu`,
 `-Gpu`, `-SetupOnly`, `-NoOverlay`, `-DaemonArgs "--mic"`). The service log goes to `logs/daemon.log`.
@@ -544,7 +544,7 @@ Recording* (called *Screen Recording* before macOS 15), quit the terminal comple
 
 Only apps that have opened an audio session appear: start playing something first. Per-app capture
 needs Windows 11 (Windows 10 only from build 20348; regular Windows 10 21H2/22H2 builds are older). If `start.bat` closes immediately, run it
-from a terminal to read the error; Python 3.11, 3.12 or 3.13 (64-bit) must be installed (`winget install
+from a terminal to read the error; Python 3.11 to 3.14 (64-bit) must be installed (`winget install
 Python.Python.3.12`).
 </details>
 
@@ -605,7 +605,7 @@ LCF_SMOKE=1 .venv-lcf/bin/python -m pytest tests/test_smoke.py   # real models o
 ```
 
 GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs on Linux, Windows and
-macOS with Python 3.11, 3.12 and 3.13: unit tests and the caption bar (offscreen Qt), a smoke test that
+macOS with Python 3.11 to 3.14: unit tests and the caption bar (offscreen Qt), a smoke test that
 captions a recording with the real models and drives a real `lcf-daemon`, the start scripts from a
 clean checkout, and the browser extension build.
 

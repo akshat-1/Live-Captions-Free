@@ -22,16 +22,16 @@ Set-Location $PSScriptRoot
 function Say($m) { Write-Host "==> $m" -ForegroundColor Cyan }
 function Die($m) { Write-Host "error: $m" -ForegroundColor Red; exit 1 }
 
-# 1. Python 3.11 - 3.13 environment ------------------------------------------------------------
+# 1. Python 3.11 - 3.14 environment ------------------------------------------------------------
 $Venv = if ($env:LCF_VENV) { $env:LCF_VENV } else { ".venv" }
 $Py = Join-Path $Venv "Scripts\python.exe"
 $Bin = Join-Path $Venv "Scripts"
-$check = "import sys; sys.exit(not ((3,11) <= sys.version_info[:2] <= (3,13) and sys.maxsize > 2**32))"
+$check = "import sys; sys.exit(not ((3,11) <= sys.version_info[:2] <= (3,14) and sys.maxsize > 2**32))"
 if (-not (Test-Path $Py)) {
     $base = $null
     $cands = @()
     if ($env:LCF_PYTHON) { $cands += , @($env:LCF_PYTHON) }
-    $cands += , @("py", "-3.12"); $cands += , @("py", "-3.13"); $cands += , @("py", "-3.11"); $cands += , @("python"); $cands += , @("python3")
+    $cands += , @("py", "-3.12"); $cands += , @("py", "-3.13"); $cands += , @("py", "-3.14"); $cands += , @("py", "-3.11"); $cands += , @("python"); $cands += , @("python3")
     foreach ($c in $cands) {
         try {
             $exe = $c[0]; $rest = @($c | Select-Object -Skip 1)
@@ -55,7 +55,7 @@ if (-not (Test-Path $Py)) {
         uv venv --python 3.12 $Venv
         uv pip install --python $Py -q pip
     } else {
-        Die "Python 3.11, 3.12 or 3.13 (64-bit) is needed: https://www.python.org/downloads/ (tick 'Add python.exe to PATH'), or: winget install Python.Python.3.12"
+        Die "Python 3.11 to 3.14 (64-bit) is needed: https://www.python.org/downloads/ (tick 'Add python.exe to PATH'), or: winget install Python.Python.3.12"
     }
     if ($LASTEXITCODE -ne 0) { Die "could not create $Venv" }
 }

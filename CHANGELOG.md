@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.2 (2026-12-06)
+
+- Python 3.14 is supported (3.11 to 3.14). Python 3.15 and newer are refused with a clear
+  message, because ONNX Runtime publishes no packages for them yet.
+- Windows audio capture: the packed `WAVEFORMATEX` structure declares its Windows layout, as
+  Python 3.14 asks (it would become an error in a later Python).
+- `lcf-doctor`: the disk check measures the drive where the environment goes (`LCF_VENV`), not
+  always the install folder.
+- CI tests Python 3.14 on Linux, Windows and macOS.
+
 ## 0.2.1 (2026-12-06)
 
 - Python 3.13 is supported (3.11, 3.12 and 3.13). Before, setup refused 3.13, so the Windows
