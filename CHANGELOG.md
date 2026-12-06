@@ -43,6 +43,9 @@
   - a strict rule for leaving that mode;
   - then a single restart with fresh labels.
 - Names are checked while shown, and never rewritten on earlier lines.
+- A word whose speaker evidence covers all of it is no longer counted as "guessed" when only the
+  short margin after it is still pending. On live feeds the no-guess hold applies from the first
+  word.
 - Measured results and known limits: `docs/results.md` (G2b) and `docs/manual/G2b-gate.md`.
 
 **Languages**
