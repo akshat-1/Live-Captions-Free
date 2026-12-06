@@ -366,3 +366,49 @@ misses the 1.8 s GPU target and meets the plan's 2.5 s lite-tier target.
 Not re-run yet: the 16-meeting AMI set (93.7 %) and the speaker-naming gate (Gate 4a). The diarizer
 model, its settings and its runtime are unchanged, so those numbers should not move, but they have
 not been measured on this branch.
+
+## G2b: `gpu-lite` on a weak or battery-powered CPU (2026-12-05 … 06, branch `gpu-lite`)
+
+Gate definition and every amendment: [`docs/manual/G2b-gate.md`](manual/G2b-gate.md). Committed
+summaries: `reports/g2b/summary.md` (round 1, AC), `reports/g2b/summary-r2.md` (round 2, battery),
+`reports/g2b/cut-replay.md` (cut replays), `reports/g2b/batt-turbo-off-a8-partial.json`.
+
+**What ships:**
+- the diarizer is pinned to one thread per performance core;
+- ONNX Runtime spinning only on mains power;
+- no guessed speakers around cuts;
+- the safeguard: past 10 s behind, skip ahead keeping 5 s with no restart, then
+  `degraded_diarization` (no automatic names, `SPEAKER_??` for unlabelled words, a notice offering
+  plug-in or the GPU);
+- the strict exit rule, then one restart with fresh labels;
+- block-wise label scoring for restarts.
+
+**Battery runs, live, ES2004a in real time** (i5-13420H, turbo as listed):
+
+| run | settings | step p50 / p95 ms | labelled acc. | unlabelled | guessed | wrong names / strangers | lost |
+|---|---|---|---|---|---|---|---|
+| `batt-turbo-off-a1` | before amendment 4 | 781 / 1027 | 98.90 % | 40.0 % | 4.68 % | 1 / 1 | 0 |
+| `batt-turbo-off` | as-is (1 s kept) | 617 / 814 | 99.03 % | 25.8 % | 0 | 0 / 0 | 0 |
+| `batt-turbo-on` | as-is, turbo on | 638 / 838 | 99.23 % | 28.0 % | 0 | 0 / 0 | 0 |
+| `batt-plugin` | as-is, plugged in at 10 min | 446 / 813 | 94.64 % | 12.7 % | 0.05 % | 1 / 0 | 0 |
+| `batt-turbo-off-a8` | **keep5 (shipped)** | n/a (lost) | 98.50 % | 25.6 % | 0 | 0 / 0 | 0 |
+
+**Cut replays at max speed** (`scripts/g2b_cut_replay.py`; block accuracy):
+- as-is: 98.42 / 99.18 / 99.31 / 99.21 %;
+- keep5: 99.17 / 99.14 / 99.41 / 99.02 %;
+- opt2 (restart at every cut): 98.11 / 95.19 / 97.78 / 95.80 %, rejected.
+
+The patterns are, in order, batt-plugin, batt-turbo-off, batt-turbo-on and synthetic. Every row had
+0 wrong names and 0 guessed words.
+
+**Open, recorded honestly:**
+- **keep5 gave no unlabelled gain live.** The replay predicted 16 % unlabelled; live it was 25.6 %.
+  The total skipped is set by how far the CPU falls short; keeping 5 s only makes the cuts smaller
+  and more frequent.
+- **The `batt-plugin` speaker confusion (MEO015/MEE014) is unexplained.** The fixed replay doesn't
+  reproduce it, and it was not re-run under keep5.
+- **Two keep5 live runs were skipped:** `batt-turbo-on` and `batt-plugin`.
+- **`batt-turbo-off-a8` is partial.** Its step timings, temperatures and battery energy were lost to
+  a scorer crash (fixed).
+- Not done: OpenVINO experiments, the full 16 AMI meetings and Gate 4a on this branch, and the
+  LibriSpeech WER re-check with the new runner. LibriSpeech is kept until that re-check is done.

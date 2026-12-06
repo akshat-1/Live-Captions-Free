@@ -1,0 +1,57 @@
+{
+ "run": "batt-turbo-off-a8",
+ "partial": true,
+ "commit": "15e55f9 (keep5 default)",
+ "note": "Scored from the saved event log: the scorer crashed after the run (fixed in 9405b88) and the in-memory report (step timings, temperatures, battery energy) was lost.",
+ "conditions_known": {
+  "started": "2026-12-06 04:52 (cooldown), audio 04:54:39",
+  "mains": false,
+  "turbo_start": false,
+  "battery_start_pct": 100,
+  "battery_after_pct": 64
+ },
+ "status_detail": {
+  "reanchors": 2,
+  "gaps": 2,
+  "drift_ms": -14.3,
+  "audio_t0": 4.7998,
+  "stream": "replay",
+  "audio_s": 1049.34,
+  "words": 2137,
+  "guessed": 0,
+  "flicker": 24,
+  "relabels": 0,
+  "diar_ms": 647.3,
+  "max_wait_ms": 2500,
+  "skip_overlap_words": 0,
+  "skip_overlap_ms": 0.0,
+  "skip_guesses": 0,
+  "diar_backlog_ms": 854.7,
+  "diar_backlog_warnings": 4,
+  "diar_jumps": 52,
+  "diar_jumped_s": 234.42,
+  "diar_resets": 0,
+  "degraded_diarization": 1.0
+ },
+ "dropped_blocks": 0,
+ "accuracy_labelled": 98.5,
+ "accuracy_labelled_blocks": 98.5,
+ "unknown_pct": 25.643,
+ "guessed_pct": 0.0,
+ "wrong_names": 0,
+ "strangers_named": 0,
+ "names_events_with_a_name": 0,
+ "wer": {
+  "wer": 23.82,
+  "errors": 632,
+  "ref_words": 2653,
+  "normalizer": "simple"
+ },
+ "compare_as_is_live": {
+  "run": "batt-turbo-off",
+  "accuracy_labelled": 99.03,
+  "unknown_pct": 25.831,
+  "jumps": 28,
+  "jumped_s": 237.88
+ }
+}

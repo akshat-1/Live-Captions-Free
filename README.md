@@ -381,11 +381,17 @@ by this; only the speaker labels are. This is what happens:
 
 `[diar] safeguard = "off"` turns steps 3–5 off: labels then fall behind without limit.
 
-**What it looks like on the test laptop** (i5-13420H, battery, ES2004a meeting in real time):
-- the speaker model runs at about 0.6 s per 0.48 s of audio;
-- it skips ahead about every 35 s;
+**What it looks like on the test laptop** (i5-13420H, battery, turbo off, ES2004a meeting in real
+time):
+- the speaker model runs at about 0.65 s per 0.48 s of audio;
+- it skips ahead about every 20 s (52 times in 17.5 min, about 4.5 s each);
 - about a quarter of the words show `SPEAKER_??`, no names are shown, and no words are lost;
-- labelled words were 99.0–99.2 % correct in the battery runs.
+- labelled words were 98.5 % correct (99.0–99.3 % in earlier battery runs that skipped less often);
+- no wrong names, no strangers named, no guessed speakers.
+
+Not yet re-measured with the current settings: battery with turbo on, and unplugging then plugging
+back in mid-meeting. An earlier run of that case (with 1 s kept at each skip) mixed up two of the
+four speakers for part of the meeting and showed one wrong name.
 
 Plug in, or use the `gpu` profile, for full labels and names.
 

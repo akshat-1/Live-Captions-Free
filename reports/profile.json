@@ -1,0 +1,126 @@
+{
+  "when": "2026-12-05 00:30:02",
+  "machine": {
+    "python": "3.11.14",
+    "os": "Linux-7.2.4-zen2-1-zen-x86_64-with-glibc2.44",
+    "cpu_threads": 12,
+    "cpu": "13th Gen Intel(R) Core(TM) i5-13420H",
+    "gpu": "NVIDIA GeForce RTX 3050 6GB Laptop GPU, 6144 MiB, 42 MiB",
+    "onnxruntime": "1.32.0",
+    "sherpa_onnx": "2.0.3+cuda13.cudnn9.onnxruntime1.28.2"
+  },
+  "seconds": 60.0,
+  "audio": "ES2004a.Mix-Headset.wav from 245 s",
+  "stages": [
+    {
+      "stage": "asr:cuda",
+      "busy_s": 6.327560699999594,
+      "words": 57,
+      "text_head": "Okay, I'm not gonna ask you to guess. I'm going to tell",
+      "total_s": 9.647251005999351,
+      "audio_s": 60.0,
+      "rtf": 0.10545934499999324,
+      "wall_s": 10.342108733000714,
+      "peak_gpu_mb": 2278.0,
+      "peak_rss_mb": 1436.91015625
+    },
+    {
+      "stage": "asr:cuda-int8",
+      "busy_s": 37.330372484999316,
+      "words": 51,
+      "text_head": "Okay, I'm not gonna ask you to guess. I'm going to tell",
+      "total_s": 41.434116557999005,
+      "audio_s": 60.0,
+      "rtf": 0.6221728747499886,
+      "wall_s": 41.81797683300101,
+      "peak_gpu_mb": 282.0,
+      "peak_rss_mb": 2032.75
+    },
+    {
+      "stage": "asr:cpu",
+      "busy_s": 35.396538675000556,
+      "words": 51,
+      "text_head": "Okay, I'm not gonna ask you to guess. I'm going to tell",
+      "total_s": 38.324785156999496,
+      "audio_s": 60.0,
+      "rtf": 0.5899423112500093,
+      "wall_s": 38.53663664499982,
+      "peak_gpu_mb": 0.0,
+      "peak_rss_mb": 1358.55859375
+    },
+    {
+      "stage": "asr:cpu-4t",
+      "busy_s": 34.84633321799993,
+      "words": 51,
+      "text_head": "Okay, I'm not gonna ask you to guess. I'm going to tell",
+      "total_s": 37.78149021799982,
+      "audio_s": 60.0,
+      "rtf": 0.5807722202999988,
+      "wall_s": 37.98256449499968,
+      "peak_gpu_mb": 0.0,
+      "peak_rss_mb": 1425.32421875
+    },
+    {
+      "stage": "diar:cuda",
+      "busy_s": 8.270349509999505,
+      "frames_out": 124,
+      "provider_in_use": "CUDAExecutionProvider",
+      "step_ms_p95": 89.51082320008933,
+      "total_s": 9.640884370999629,
+      "audio_s": 60.0,
+      "rtf": 0.13783915849999176,
+      "wall_s": 10.246391745000437,
+      "peak_gpu_mb": 632.0,
+      "peak_rss_mb": 1473.92578125
+    },
+    {
+      "stage": "diar:cpu",
+      "busy_s": 51.22602973799985,
+      "frames_out": 124,
+      "provider_in_use": "CPUExecutionProvider",
+      "step_ms_p95": 671.5823260499747,
+      "total_s": 52.22175953000078,
+      "audio_s": 60.0,
+      "rtf": 0.8537671622999975,
+      "wall_s": 52.42897275299947,
+      "peak_gpu_mb": 0.0,
+      "peak_rss_mb": 954.890625
+    },
+    {
+      "stage": "diar:cpu-4t",
+      "busy_s": 36.02531426799942,
+      "frames_out": 124,
+      "provider_in_use": "CPUExecutionProvider",
+      "step_ms_p95": 435.3699294500075,
+      "total_s": 37.17237254500105,
+      "audio_s": 60.0,
+      "rtf": 0.600421904466657,
+      "wall_s": 37.4230907630008,
+      "peak_gpu_mb": 0.0,
+      "peak_rss_mb": 956.41015625
+    },
+    {
+      "stage": "vad:cpu",
+      "busy_s": 0.18781567599944538,
+      "speech_frac": 0.4976,
+      "total_s": 0.24235869699987234,
+      "audio_s": 60.0,
+      "rtf": 0.0031302612666574228,
+      "wall_s": 0.4605482210008631,
+      "peak_gpu_mb": 0.0,
+      "peak_rss_mb": 81.1328125
+    },
+    {
+      "stage": "embed:cpu",
+      "busy_s": 0.39950973600025463,
+      "calls": 19,
+      "ms_per_call": 21.02682821053972,
+      "total_s": 0.5551830830008839,
+      "audio_s": 60.0,
+      "rtf": 0.006658495600004244,
+      "wall_s": 0.7552133780009171,
+      "peak_gpu_mb": 0.0,
+      "peak_rss_mb": 174.671875
+    }
+  ]
+}

@@ -387,6 +387,42 @@ or guessed word halts them.
 (MEO015/MEE014). Live scored 94.6 % with 1 wrong name; the `as-is` replay scores 98.42 % with the
 same 12.681 % unlabelled. The live battery runs remain the real gate for that case.
 
+**Replay result (`15e55f9`).** `keep5` passed every condition. Block accuracy:
+- 99.17 % on `batt-plugin`;
+- 99.14 % on `batt-turbo-off`;
+- 99.41 % on `batt-turbo-on`;
+- 99.02 % on `syn10k5`.
+
+Unlabelled share fell to 6.65 / 16.19 / 15.30 % on the three battery patterns. There were 0 wrong
+names, strangers or guessed words, and 0 names in limited labels mode. On `batt-plugin` the global
+one-to-one figure is 62.01 %: the recovery restart starts a second label block for the last
+~270 s.
+
+**Live result, `batt-turbo-off-a8` (`keep5` default, battery, turbo off, start 100 %).**
+- 98.50 % labelled accuracy (as-is live: 99.03 %);
+- 25.64 % unlabelled (as-is live: 25.83 %);
+- 52 skip-aheads, 234 s skipped (as-is live: 28 skip-aheads, 238 s);
+- 0 wrong names, 0 strangers, 0 guessed words, 0 lost blocks, 0 names in limited labels mode;
+- caption WER 23.82 % (the same as as-is).
+
+The stop rule did not trigger. The unlabelled gain the replay predicted did not appear live. The
+total audio skipped is set by how far the CPU falls short. Keeping 5 s only makes the cuts smaller
+and more frequent. The battery-pattern replays could not show this, because they reused the as-is
+cut times. The synthetic `syn10k5` pattern models the extra cuts, and it did predict this (45 cuts,
+21.5 % unlabelled).
+
+The scorer crashed after the run on the new list-shaped `cut-replay.json` (fixed in `9405b88`). The
+in-memory part of the report was lost: step timings, temperatures and battery energy. The figures
+above were scored from the saved event log (`reports/g2b/batt-turbo-off-a8-partial.json`).
+
+**Close-out (2026-12-06, the user's decision).** The two remaining live runs (`batt-turbo-on`,
+`batt-plugin`) were skipped, and `keep5` ships as the default as it stands. Recorded limits:
+- live, `keep5` gave no unlabelled gain over as-is (amendment 8, condition 3, holds in the replay
+  only);
+- the live `batt-plugin` confusion (MEO015/MEE014, 94.6 % with 1 wrong name under as-is) was not
+  re-tested under `keep5`;
+- `batt-turbo-on` has no live run under `keep5`.
+
 ---
 
 # Round 1 (2026-12-05, superseded for the battery and AC rules above; kept as written)

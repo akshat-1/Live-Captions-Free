@@ -18,6 +18,9 @@ reports/g2b/*
 !reports/g2b/openvino.json
 !reports/g2b/cut-replay.json
 !reports/g2b/cut-replay.md
+!reports/g2b/batt-turbo-off-a8-partial.json
+!reports/g2b/summary-r2.json
+!reports/g2b/summary-r2.md
 testdata/*.wav
 testdata/*.mp3
 testdata/*.flac
