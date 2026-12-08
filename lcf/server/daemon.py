@@ -141,7 +141,8 @@ class Daemon:
         self._feeds_sig = sig
         ev = Feeds(feeds=[FeedInfo(stream_id=f["stream_id"], label=f["label"], local=f["local"],
                                    state="detaching" if f["detaching"] else f["state"],
-                                   pid=f.get("pid"), app=f.get("app") or "", mic=f.get("mic"))
+                                   pid=f.get("pid"), app=f.get("app") or "", mic=f.get("mic"),
+                                   serial=f.get("serial"))
                           for f in feeds],
                    session_id=self.sqlite.session_id if self.sqlite else None)
         ev.t_emit = round(self.engine.clock.seconds(), 4)

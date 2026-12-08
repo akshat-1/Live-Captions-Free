@@ -121,3 +121,90 @@ def test_hotkeys_install_is_safe_everywhere(qapp):
     from lcf.overlay import hotkeys
     f = hotkeys.install(qapp, lambda a: None)
     assert (f is not None) == (sys.platform == "win32")
+
+
+# the live case (2026-12-09): two streams of one browser process; the TV show tab is captioned
+APPS = [{"serial": 1726, "pid": 1947, "label": "FireDragon: Lecture 6 - YouTube", "state": "running",
+         "app": "firedragon", "title": "Lecture 6 - YouTube"},
+        {"serial": 2074, "pid": 1947, "label": "FireDragon: TV Show | Mapple", "state": "running",
+         "app": "firedragon", "title": "TV Show | Mapple"}]
+FEED = {"stream_id": "app-8", "label": "FireDragon: TV Show | Mapple", "local": False, "state": "attached",
+        "pid": 1947, "app": "firedragon", "serial": 2074}
+
+
+def test_only_the_captioned_stream_is_ticked_not_its_siblings():
+    from lcf.overlay.app import captioned_feed
+    assert captioned_feed(APPS[1], [FEED]) is FEED
+    assert captioned_feed(APPS[0], [FEED]) is None                # same process, other tab
+    renamed = dict(FEED, label="FireDragon: another page title")   # the tab's title changed
+    assert captioned_feed(APPS[1], [renamed]) is renamed
+    old = {k: v for k, v in FEED.items() if k != "serial"}       # a daemon without serials
+    assert captioned_feed(APPS[1], [old]) is old and captioned_feed(APPS[0], [old]) is None
+
+
+def test_picker_ticks_one_source_and_a_ticked_source_unticks(qapp):
+    from types import SimpleNamespace
+    from lcf.overlay.app import App, styled_menu
+    from lcf.overlay.model import CaptionModel
+    model = CaptionModel()
+    model.connected = True
+    model.on_event({"type": "feeds", "feeds": [FEED]})
+    sent = []
+
+    class Fake(SimpleNamespace):              # menu callbacks this test doesn't click: no-ops
+        def __getattr__(self, name):
+            return lambda *a, **k: None
+    fake = Fake(model=model, sources={"apps": APPS, "mics": []}, notice_action=None,
+                           client=SimpleNamespace(request=lambda op, cb=None: sent.append(op)),
+                           conf={}, tracker=SimpleNamespace(available=False),
+                           panel=SimpleNamespace(isVisible=lambda: False),
+                           bar=SimpleNamespace(isVisible=lambda: True, resize_text=lambda s: None),
+                           qapp=qapp, _short=App._short)
+    fake.attach = lambda req: sent.append(dict(req, op="attach"))
+    m = styled_menu()
+    App.build_menu(fake, m)
+    acts = {a.text(): a for a in m.actions()}
+    lecture = acts["Firedragon  ·  Lecture 6 - YouTube"]
+    show = acts["Firedragon  ·  TV Show | Mapple"]
+    assert show.isChecked() and not lecture.isChecked()
+    show.trigger()                                              # click the ticked source: stop it
+    assert sent[-1] == {"op": "detach", "stream_id": "app-8"}
+    lecture.trigger()                                           # click the other one: caption it
+    assert sent[-1] == {"op": "attach", "kind": "app", "target": "1726"}
+    assert not any("TV Show" in a.text() and a is not show for a in m.actions())   # not listed twice
+
+
+def test_dragging_follows_the_pointer_while_captions_change(qapp, monkeypatch):
+    """The live bug (2026-12-09): the bar sprang back and needed several tries to move, while
+    captions kept arriving. Pointer positions are given relative to the bar, as a Wayland layer
+    surface gets them, and a caption line arrives mid-drag (the bar grows)."""
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from lcf.overlay import app as A
+    from lcf.overlay.app import load_conf
+    clock = iter(i * 0.05 for i in range(10 ** 6))
+    monkeypatch.setattr(A.time, "monotonic", lambda: next(clock))
+    bar = _captioning_bar(load_conf())
+    bar._move_by(-300, -200)                                 # start somewhere in the middle
+    start = bar.pos()
+    grab = QPointF(10, bar.height() - 8)                     # on the grip, near the bottom
+    pointer = QPointF(start) + grab                          # where the pointer is on the screen
+
+    def ev(kind, at):
+        local = at - QPointF(bar.pos())                      # relative to where the bar is now
+        return QMouseEvent(kind, local, at, Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
+    bar.mousePressEvent(ev(QMouseEvent.MouseButtonPress, pointer))
+    for i in range(20):
+        pointer += QPointF(6, 4)                             # down and to the right
+        if i == 8:                                           # a second caption line arrives
+            bar.model.on_event({"type": "commit", "seg_id": "b", "stream_id": "app", "speaker": "SPEAKER_02",
+                                "text": "a second line that makes the bar taller", "t0": 1, "t1": 2,
+                                "words": [], "speaker_conf": 0.9})
+            bar.render()
+        bar.mouseMoveEvent(ev(QMouseEvent.MouseMove, pointer))
+    bar.mouseReleaseEvent(ev(QMouseEvent.MouseButtonRelease, pointer))
+    # the grabbed point (measured from the bar's bottom edge) is under the pointer again
+    assert bar.x() == start.x() + 120
+    assert bar.geometry().bottom() == (start.y() + grab.y() + 80) + (bar.height() - grab.y()) - 1 \
+        or abs((bar.y() + bar.height()) - (pointer.y() + 8)) <= 1
+    bar.close()

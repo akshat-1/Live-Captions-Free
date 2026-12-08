@@ -5,7 +5,7 @@ layer-shell surface on the *overlay* layer, so it stays above fullscreen video; 
 frameless always-on-top window.
 
 Minimal by design: just the captions, a grip on the left (drag to move it anywhere on the screen,
-or onto another screen; double-click to reset) and a "•••" button on the right that opens the
+or onto another screen on X11 / Windows / macOS; double-click to reset) and a "•••" button on the right that opens the
 picker: which app to caption (every app playing audio is listed), your microphone as "You", pause,
 text size, hide. With nothing attached the whole bar is a "Choose what to caption" button.
 Everything else is click-through: clicks go to the video underneath.
@@ -24,6 +24,7 @@ import json
 import logging
 import os
 import sys
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QPoint, QPointF, QRect, Qt, QTimer, QUrl, Signal
@@ -143,6 +144,19 @@ def mic_name(label: str) -> str:
     return label if len(label) <= 40 else label[:39] + "…"
 
 
+def captioned_feed(app: dict, feeds: list[dict]) -> dict | None:
+    """The attached feed that captures this app's audio stream, if any. A process can play several
+    streams (one per browser tab), so streams are matched by serial; the label (process + title)
+    is only used for feeds that don't report one (older daemons, other kinds of feed)."""
+    for f in feeds:
+        if f.get("serial") is not None:
+            if f["serial"] == app.get("serial"):
+                return f
+        elif f.get("label") == app.get("label"):
+            return f
+    return None
+
+
 def menu_header(menu: QMenu, text: str) -> None:
     """Small grey heading inside a menu (QMenu sections lose their titles under stylesheets)."""
     lab = QLabel(text)
@@ -174,7 +188,13 @@ class CaptionBar(QLabel):
         self.conf, self.model = conf, model
         self.locked = True
         self.layer: LayerShell | None = None
-        self._drag: QPoint | None = None
+        # drag: the grabbed point inside the bar, as (x from the left edge, y from the bottom edge).
+        # Local coordinates on purpose: a Wayland layer surface doesn't know where it is on the
+        # screen, so "global" pointer positions don't follow the bar as it moves
+        self._drag: tuple[float, float] | None = None
+        self._drag_t = 0.0
+        self._off = 0                          # x offset of the compact pill within the full bar
+        self._shown = (0, 0)                   # (left, bottom) margins last requested
         self.dock_rect = None                  # (x, y, w, h, fullscreen) of the attached app's window
                                                # (used only when conf["follow_window"] is on)
         self._pills: list[tuple[QRect, object]] = []   # clickable speaker pills -> Row
@@ -259,17 +279,24 @@ class CaptionBar(QLabel):
 
     def place(self) -> None:
         w, left, bottom = self._geometry()
-        if self._empty():                      # "Choose what to caption": a compact pill
-            fm = self.fontMetrics()
-            compact = self.GRIP + self.BTN + 40 + int(fm.horizontalAdvance("Choose what to caption ›") * 0.75)
-            left += max(0, (w - compact) // 2)
-            w = min(w, max(compact, 300))
-        elif self._idle:                       # attached, nothing to show (paused video, silence):
-            compact = self.GRIP + self.BTN + 26    # just the grip and "•••", no blurred empty strip
-            left += max(0, (w - compact) // 2)
-            w = compact
-        if w != self.width():
-            self.setFixedWidth(w)
+        if self._drag is not None:             # mid-drag: keep the shape, so the bar stays under
+            off = self._off                    # the pointer while captions come and go
+        else:
+            off = 0
+            if self._empty():                  # "Choose what to caption": a compact pill
+                fm = self.fontMetrics()
+                compact = self.GRIP + self.BTN + 40 + int(fm.horizontalAdvance("Choose what to caption ›") * 0.75)
+                off = max(0, (w - compact) // 2)
+                w = min(w, max(compact, 300))
+            elif self._idle:                   # attached, nothing to show (paused video, silence):
+                compact = self.GRIP + self.BTN + 26    # just the grip and "•••", no blurred empty strip
+                off = max(0, (w - compact) // 2)
+                w = compact
+            self._off = off
+            if w != self.width():
+                self.setFixedWidth(w)
+        left += off
+        self._shown = (left, bottom)
         if self.layer is not None:
             self.layer.set_margins(left=left, bottom=bottom)
         else:
@@ -405,21 +432,37 @@ class CaptionBar(QLabel):
         if row is not None and e.button() == Qt.LeftButton:
             self.name_requested.emit(row.stream_id, row.label, row.speaker)
         elif e.button() == Qt.LeftButton and self._in_grip(pos):
-            self._drag = e.globalPosition().toPoint()
+            self._start_drag(e)
         elif e.button() in (Qt.LeftButton, Qt.RightButton) and (self._btn_rect().contains(pos) or self._empty()
                                                               or self._idle or e.button() == Qt.RightButton):
             r = self._btn_rect()
             self.menu_requested.emit(self.mapToGlobal(QPoint(r.right(), 0)))
         elif e.button() == Qt.LeftButton and not self.locked:
-            self._drag = e.globalPosition().toPoint()
+            self._start_drag(e)
+
+    def _start_drag(self, e) -> None:
+        p = e.position()
+        self._drag = (p.x(), self.height() - p.y())
+        self._drag_t = 0.0
+
+    def _drag_to(self, e, final: bool = False) -> None:
+        """Move the bar so the grabbed point is under the pointer again."""
+        now = time.monotonic()
+        if not final and now - self._drag_t < 0.016:     # about one move per screen frame: a
+            return                                       # surface move must land before the next
+        self._drag_t = now
+        gx, gb = self._drag
+        p = e.position()
+        dx = round(p.x() - gx)                           # pointer right of the grab point: move right
+        dy = round(gb - (self.height() - p.y()))         # pointer below it: move down
+        if dx or dy:
+            self._move_by(dx, dy)
 
     def mouseMoveEvent(self, e) -> None:
         if self._drag is not None:
-            p = e.globalPosition().toPoint()
-            d = p - self._drag
-            self._drag = p
-            if self.layer is not None or not self._screen_change(p):   # layer-shell: on release
-                self._move_by(d.x(), d.y())
+            # another screen: only where the window system tells us positions (X11, Windows, macOS)
+            if self.layer is not None or not self._screen_change(e.globalPosition().toPoint()):
+                self._drag_to(e)
         else:
             pos = e.position().toPoint()
             self.setCursor(Qt.SizeAllCursor if self._in_grip(pos) else
@@ -429,10 +472,10 @@ class CaptionBar(QLabel):
 
     def mouseReleaseEvent(self, e) -> None:
         if self._drag is not None:
+            self._drag_to(e, final=True)
             self._drag = None
-            if self.layer is not None:
-                self._screen_change(e.globalPosition().toPoint())
             save_conf(self.conf)
+            self.render()                      # the shape for the current captions again
 
     def mouseDoubleClickEvent(self, e) -> None:
         if self._in_grip(e.position()):              # reset the position
@@ -712,8 +755,6 @@ class App:
         feeds = self.model.feeds
         remote = [f for f in feeds if not f.get("local")]
         mic_feed = next((f for f in feeds if f.get("local")), None)
-        cur_labels = {f["label"] for f in remote}
-        cur_pids = {f.get("pid") for f in remote if f.get("pid")}
 
         menu_header(m, "CAPTION")
         apps = sorted(self.sources.get("apps", []), key=lambda x: (x["state"] != "running", x["label"].lower()))
@@ -724,14 +765,20 @@ class App:
             text = f"{app}  ·  {self._short(title)}" if title else app
             act = m.addAction(text)
             act.setCheckable(True)
-            act.setChecked(x["label"] in cur_labels or (x.get("pid") in cur_pids and x.get("pid") is not None))
+            feed = captioned_feed(x, remote)
+            act.setChecked(feed is not None)
             if x["state"] != "running":
                 act.setToolTip("not playing right now")
-            act.triggered.connect(lambda _=False, s=x["serial"]: self.attach({"kind": "app", "target": str(s)}))
+            if feed is not None:                   # ticked: a click stops captioning it
+                act.triggered.connect(lambda _=False, sid=feed["stream_id"]:
+                                      self.client.request({"op": "detach", "stream_id": sid}))
+            else:
+                act.triggered.connect(lambda _=False, s=x["serial"]: self.attach({"kind": "app", "target": str(s)}))
         if not apps:
             a = m.addAction("No app is playing audio"); a.setEnabled(False)
+        shown = [captioned_feed(x, remote) for x in apps]
         for f in remote:                       # attached feeds that aren't apps (file, URL, Chrome tab)
-            if f["label"] not in {x["label"] for x in apps}:
+            if not any(s is f for s in shown):
                 act = m.addAction(self._short(f["label"].split(": ", 1)[-1], 52))
                 act.setCheckable(True); act.setChecked(True)
                 act.triggered.connect(lambda _=False, sid=f["stream_id"]:

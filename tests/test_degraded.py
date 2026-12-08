@@ -60,22 +60,22 @@ def one_cut(word_t0, word_t1):
         fs.tick(float(t))
     ws = list(final_words(out).values())
     assert len(ws) == 1 and fs.n_guessed == 0 and not ws[0].guessed
-    return ws[0]
+    return ws[0], fs.labels.index("s", ws[0].speaker)       # the word, the diarizer index behind its label
 
 
 def test_word_ending_just_before_a_cut_gets_real_evidence():
-    w = one_cut(3.55, 3.99)
-    assert w.speaker == "SPEAKER_01" and not w.unknown
+    w, idx = one_cut(3.55, 3.99)
+    assert idx == 0 and not w.unknown
 
 
 def test_word_spanning_a_cut_is_unknown():
-    w = one_cut(3.8, 4.3)
+    w, _ = one_cut(3.8, 4.3)
     assert w.speaker == UNKNOWN and w.unknown
 
 
 def test_word_just_after_a_cut_gets_real_evidence():
-    w = one_cut(9.0, 9.4)
-    assert w.speaker == "SPEAKER_02" and not w.unknown
+    w, idx = one_cut(9.0, 9.4)
+    assert idx == 1 and not w.unknown
 
 
 def test_hold_is_not_released_just_because_the_backlog_fell():

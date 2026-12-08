@@ -154,3 +154,33 @@ def test_name_follows_when_the_diarizer_reuses_a_label(tmp_path):
     ident2.flush()
     assert _names(w2) == {"SPEAKER_01": "Bea"}       # name dropped, then the label re-recognised
     ident2.stop()
+
+
+def test_a_second_source_with_session_wide_labels_is_still_recognised(tmp_path):
+    """Labels are unique across sources (fusion's SessionLabels): the second feed's first voice is
+    SPEAKER_03, index 0 of its own diarizer. The identifier must find that index, or it would never
+    learn (or recognise) anyone on a second source."""
+    from lcf.fusion.aligner import SessionLabels
+    labels = SessionLabels()
+    for i in range(2):
+        labels.label("feed1", i)                       # SPEAKER_01, SPEAKER_02 on the first source
+    w = World()
+    store = ProfileStore(tmp_path / "v.db")
+    ident = SpeakerIdentifier(SpeakersCfg(), FakeEmbedder(), store, w.audio, w.events.append, labels=labels)
+    w.say(ident, 0, 1, 0.0, 4.0, "a", sid="feed1")
+    ident.flush()
+    ident.name("feed1", "SPEAKER_01", "Alex")
+    lab = labels.label("feed2", 0)                     # the next source's first voice
+    assert lab == "SPEAKER_03"
+    # person 1 again, on the second source, diarizer index 0 there
+    w.turns.append((10.0, 16.0, 1))
+    n = int(6.0 / 0.08) + 1
+    probs = np.zeros((n, 4), np.float32)
+    probs[:, 0] = 0.9
+    ident.on_diar("feed2", DiarFrames(10.0, 0.08, probs))
+    words = [Word(w=f"w{i}", t0=10.0 + i * 0.5, t1=10.0 + i * 0.5 + 0.45) for i in range(12)]
+    ident.on_commit(Commit(stream_id="feed2", seg_id="b", speaker=lab, speaker_conf=0.9, text="x",
+                           words=words, t0=words[0].t0, t1=words[-1].t1))
+    ident.flush()
+    assert _names(w, "feed2") == {"SPEAKER_03": "Alex"}
+    ident.stop(); store.close()

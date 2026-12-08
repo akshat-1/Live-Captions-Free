@@ -380,7 +380,8 @@ class Engine:
             log.warning("speaker naming unavailable: %s", e)
             return None
         return SpeakerIdentifier(settings.speakers, emb, store, self.audio_for,
-                                 lambda ev: self._put(("names", ev)), max_spk, cpus=self.pins["other"])
+                                 lambda ev: self._put(("names", ev)), max_spk, cpus=self.pins["other"],
+                                 labels=self.fusion.labels)
 
     def audio_for(self, stream_id: str, t0: float, t1: float):
         """Audio of a stream between two session times, if still in its ring buffer."""
@@ -615,6 +616,7 @@ class Engine:
                 out.append({"stream_id": sid, "label": st.source.label, "local": st.local,
                             "state": "paused" if st.paused else st.state, "detaching": st.detaching,
                             "pid": getattr(node, "pid", None),
+                            "serial": getattr(node, "serial", None),
                             "app": (getattr(node, "binary", "") or getattr(node, "app_name", "")) if node else
                                    getattr(st.source, "app", ""),
                             "mic": getattr(st.source, "target", None) if st.local else None})

@@ -5,6 +5,7 @@ i.e. the time-weighted average probability that s was talking during the word (a
 """
 from __future__ import annotations
 
+import threading
 from collections import deque
 from dataclasses import dataclass
 
@@ -21,6 +22,7 @@ class WordSpeaker:
     speaker: int | None     # diarizer speaker index (arrival order) or None if unknown
     conf: float             # share of the evidence held by the chosen speaker (0..1)
     overlap: bool           # two or more speakers active during the word
+    shares: tuple = ()      # every speaker's share of the evidence (index = speaker), sums to 1
 
 
 class SpeakerTimeline:
@@ -81,7 +83,52 @@ class SpeakerTimeline:
         total = float(sc.sum())
         conf = float(sc[best] / total) if total > 0 else 0.0
         overlap = int((sc >= 0.5).sum()) >= 2
-        return WordSpeaker(best, conf, overlap)
+        shares = tuple(float(x) / total for x in sc) if total > 0 else ()
+        return WordSpeaker(best, conf, overlap, shares)
+
+
+class SessionLabels:
+    """Speaker numbers for one engine run. Every source (feed) has its own diarizer, whose speaker
+    indices start at 0; each (feed, index) pair gets its own number, handed out in order of first
+    appearance and never reused - so two sources never share a label, even when the same app is
+    attached again (its diarizer starts afresh). Thread-safe (fusion and the speaker thread)."""
+
+    def __init__(self) -> None:
+        self._lab: dict[tuple[str, int], str] = {}
+        self._idx: dict[tuple[str, str], int] = {}
+        self._next = 1
+        self._lock = threading.Lock()
+
+    def label(self, stream_id: str, index: int) -> str:
+        key = (stream_id, int(index))
+        lab = self._lab.get(key)
+        if lab is None:
+            with self._lock:
+                lab = self._lab.get(key)
+                if lab is None:
+                    lab = speaker_label(self._next - 1)
+                    self._next += 1
+                    self._lab[key] = lab
+                    self._idx[(stream_id, lab)] = int(index)
+        return lab
+
+    def retire(self, stream_id: str) -> None:
+        """The feed is gone: a later feed with the same id gets new numbers. Its old labels stay
+        resolvable (late lines of the old feed), and numbers are never handed out twice."""
+        with self._lock:
+            for key in [k for k in self._lab if k[0] == stream_id]:
+                del self._lab[key]
+
+    def index(self, stream_id: str, label: str) -> int | None:
+        """The diarizer index behind a label of this feed (None: not one of its labels)."""
+        return self._idx.get((stream_id, label))
+
+
+def label_index(label: str) -> int | None:
+    """SPEAKER_01 -> 0; anything else (SPEAKER_??, names) -> None."""
+    if label.startswith("SPEAKER_") and label[8:].isdigit():
+        return int(label[8:]) - 1
+    return None
 
 
 def speaker_label(index: int | None) -> str:

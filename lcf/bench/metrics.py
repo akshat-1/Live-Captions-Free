@@ -81,7 +81,7 @@ def final_words(events: list) -> list[FinalWord]:
     out = []
     for sid, c in last.items():
         for i, w in enumerate(c.words):
-            unk = bool(w.unknown)
+            unk = bool(w.unknown or w.unsure)
             out.append(FinalWord(w.w, w.t0, w.t1, UNKNOWN if unk else c.speaker, sid, first_emit[(sid, i)],
                                  bool(w.guessed), unk))
     return sorted(out, key=lambda w: w.t0)

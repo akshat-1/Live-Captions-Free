@@ -376,7 +376,7 @@ def test_every_skip_ahead_restarts_the_diarizer_with_fresh_labels(monkeypatch):
                     continue
                 k = sum(b <= w.t0 + 1e-6 for a, b in jumps)
                 epochs.setdefault(w.speaker, set()).add(k)
-                assert w.speaker == f"SPEAKER_{4 * k + 1:02d}"
+                assert eng.fusion.labels.index(ev.stream_id, w.speaker) == 4 * k
     assert len(epochs) >= 2 and all(len(v) == 1 for v in epochs.values())
     assert st.diar_dropped == 0 and st.dropped_samples == 0
 

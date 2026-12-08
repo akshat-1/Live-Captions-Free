@@ -4,10 +4,23 @@
 
 - Caption bar: it is a free-floating window again. On KDE it used to be tied to the captioned
   app's window: it stayed centred on that window and could only be dragged up and down inside it.
-  Now the dots drag it anywhere on the screen, in every direction, or onto another screen, and it
-  stays where you put it. Following the app's window is an option (**•••** → *Follow the video
+  Now the dots drag it anywhere on the screen, in every direction, and it stays where you put it
+  (on X11, Windows and macOS also onto another screen; on Wayland it stays on its screen). Following the app's window is an option (**•••** → *Follow the video
   window*, off by default); while following, the bar keeps the offset you dragged it to and can
   still sit outside that window. Settings saved by older versions no longer turn following on.
+- Caption bar: dragging no longer springs back or needs several tries. The drag keeps the point
+  you grabbed under the pointer, measured inside the bar (a Wayland layer surface doesn't know
+  where it is on the screen, so screen positions didn't follow the bar), and the bar keeps its
+  size while you drag even when captions arrive.
+- Speaker labels: speakers of different sources never share a label. Every source used to number
+  its voices from Speaker 1, so after switching from one video to another the new speakers looked
+  like the old ones. Numbers are now handed out once per run of the service and never reused,
+  not even when the same app is attached again.
+- Source picker: only the source being captioned is ticked. A browser plays all its tabs from one
+  process, and every tab of that process used to be ticked. Clicking a ticked source now stops
+  captioning it (before, it attached it again and could not be unticked).
+- New setting `[fusion] sure_share` (default 0 = off): label a speaker only when sure. Being
+  measured against docs/manual/sure-labels-gate.md before it is switched on.
 - The overlay tests no longer read or write your real overlay settings.
 
 ## 0.2.2 (2026-12-06)

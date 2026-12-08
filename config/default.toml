@@ -98,6 +98,9 @@ local_speaker_name = "You"
 # Live feeds: max_wait from the measured speaker-label lag (p95 of the last 60 s + wait_after_word
 # + 200 ms, between 1.5 and 4 s), and a notice when labels fall further and further behind.
 adaptive_wait = "off"           # auto = on when the diarizer runs on the CPU | on | off (G2b: off by default)
+# Label a speaker only when sure: a word keeps its speaker only if that speaker holds at least this
+# share of the speaker evidence during it; unsure lines show no speaker. 0 = off.
+sure_share = 0.0
 
 [engine]
 pin_other_threads = "off"       # experimental: speech-model + speaker threads off the diarizer's cores

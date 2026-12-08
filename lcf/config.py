@@ -103,6 +103,10 @@ class FusionCfg(BaseModel):
     # G2b: max_wait from the measured diarizer lag, plus a warning when labels fall behind
     # (real-time feeds only). auto = on when the diarizer runs on the CPU | on | off
     adaptive_wait: str = "off"
+    # Sure labels (docs/manual/sure-labels-gate.md): a word keeps its speaker only when that
+    # speaker holds at least this share of the speaker evidence during the word; other words, and
+    # lines containing them, are shown without a speaker. 0 = off (every word gets the best speaker).
+    sure_share: float = 0.0
 
 
 class EngineCfg(BaseModel):

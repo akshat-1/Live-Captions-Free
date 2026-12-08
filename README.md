@@ -42,8 +42,7 @@ transcript storage all happen locally; no audio or text ever leaves your machine
   URLs (HLS / RTSP / RTMP), local files, and your microphone. Only the chosen app is heard: system
   sounds and other apps are never captioned.
 - **Floating caption bar** — minimal, click-through, stays above fullscreen video. Drag it
-  anywhere on the screen (or onto another screen); on KDE it can optionally follow the captioned
-  app's window.
+  anywhere on the screen; on KDE it can optionally follow the captioned app's window.
 - **Linux, Windows and macOS** — per-app capture with each system's own audio API (PipeWire,
   WASAPI process loopback, ScreenCaptureKit); one start script sets everything up.
 - **Switch feeds instantly** — pick another app from the bar; models stay loaded (≈ 0.02 s switch).

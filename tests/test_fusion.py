@@ -99,16 +99,17 @@ def test_guess_after_timeout_then_relabel():
     f.on_diar("r", frames([(0, 1.0, 1)], 1.0))                    # earlier speech: speaker 1
     f.on_asr("r", "u1", AsrUpdate(words([("x", 0.1, 0.5)]), 1, final=True), now=0.6)
     f.tick("r", 2.0)
-    # new utterance; diarizer is late, so after max_wait the word is guessed (inherits SPEAKER_02)
+    # new utterance; diarizer is late, so after max_wait the word is guessed (inherits the running
+    # speaker: diarizer index 1, the first heard on this feed -> SPEAKER_01)
     f.on_asr("r", "u2", AsrUpdate(words([("late", 3.0, 3.4), ("word", 3.4, 3.8)]), 2, final=True), now=3.9)
     f.tick("r", 4.5)
     commits = [e for e in out if isinstance(e, Commit)]
-    assert commits[-1].text == "late word" and commits[-1].speaker == "SPEAKER_02"
-    # diarizer catches up and says it was speaker index 2 -> relabel
+    assert commits[-1].text == "late word" and commits[-1].speaker == "SPEAKER_01"
+    # diarizer catches up and says it was speaker index 2 (the second voice) -> relabel
     f.on_diar("r", frames([(3.0, 3.9, 2)], 4.5, t0=1.0))
     f.tick("r", 4.6)
     rel = [e for e in out if isinstance(e, Relabel)]
-    assert rel and rel[-1].new_speaker == "SPEAKER_03"
+    assert rel and rel[-1].new_speaker == "SPEAKER_02"
 
 
 def test_mic_stream_is_always_you_and_immediate():
@@ -184,7 +185,7 @@ def test_guessed_line_is_relabelled_long_after_the_5s_window():
     f.on_diar("r", frames([(3.0, 3.6, 2)], 26.0, t0=1.0))   # diarizer finally covers 1..26 s
     f.tick("r", 26.5)
     rel = [e for e in out if isinstance(e, Relabel)]
-    assert any(r.new_speaker == "SPEAKER_03" for r in rel)
+    assert any(r.new_speaker == "SPEAKER_02" for r in rel)      # index 2: the second voice heard
 
 
 def test_activity_marker_hint_only_for_the_microphone():
@@ -204,7 +205,7 @@ def test_a_word_fully_covered_by_frames_is_not_a_guess_when_the_margin_after_it_
     f.on_asr("r", "u1", AsrUpdate(words([("covered", 0.6, 0.9), ("more", 1.3, 1.6)]), 1), now=1.0)
     f.tick("r", 1.5)
     w = [w for e in out if isinstance(e, Commit) for w in e.words if w.w == "covered"]
-    assert w and w[0].guessed is False and w[0].speaker == "SPEAKER_03"
+    assert w and w[0].guessed is False and w[0].speaker == "SPEAKER_01"   # index 2, first heard
     assert f.streams["r"].n_guessed == 0
 
 
@@ -216,3 +217,25 @@ def test_a_live_feed_holds_guesses_from_its_first_word():
     eng = Engine(s, [PacedSource(2.0)], [], asr=ASR(), diar_factory=lambda: IndexDiar(0.0),
                  vad_factory=lambda: ScheduleVAD())
     assert all(fs.paced for fs in eng.fusion.streams.values())
+
+
+def test_speakers_of_different_sources_never_share_a_label():
+    """The live case (2026-12-09): switching between a TV show and a lecture made a new feed each
+    time, and each feed's first voice was SPEAKER_01 - the lecturer and a character looked like the
+    same person. Numbers are now handed out once per engine run and never reused by another feed,
+    not even when the same app is attached again (its diarizer starts afresh)."""
+    f, out = make()
+    seen: dict[str, set] = {}
+    for sid in ("app", "app-2", "app", "app-3"):           # "app" again after it was removed
+        f.on_diar(sid, frames([(0, 1.6, 0), (2.6, 4.0, 1)], 5.0))
+        f.on_asr(sid, "u1", AsrUpdate(words([("hello", 0.1, 0.5), ("there", 0.6, 1.0)]), 2, final=True), now=1.6)
+        f.on_asr(sid, "u2", AsrUpdate(words([("hi", 2.7, 3.0), ("back", 3.1, 3.6)]), 2, final=True), now=3.7)
+        f.tick(sid, 5.0)
+        f.close_stream(sid, 6.0)
+        labels = {c.speaker for c in out if isinstance(c, Commit) and c.stream_id == sid} - \
+            set().union(*seen.values()) if seen else {c.speaker for c in out if isinstance(c, Commit)}
+        assert len(labels) == 2, labels                     # two new labels for this feed's two voices
+        for other in seen.values():
+            assert not labels & other
+        seen[f"{sid}#{len(seen)}"] = labels
+    assert sorted(set().union(*seen.values())) == [f"SPEAKER_{i:02d}" for i in range(1, 9)]

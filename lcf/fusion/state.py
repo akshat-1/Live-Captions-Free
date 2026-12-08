@@ -25,7 +25,7 @@ from typing import Callable
 
 from lcf.config import FusionCfg
 from lcf.events import Activity, Commit, Relabel, Tentative, Word
-from lcf.fusion.aligner import SpeakerTimeline, WordSpeaker, speaker_label
+from lcf.fusion.aligner import SessionLabels, SpeakerTimeline, WordSpeaker, speaker_label
 from lcf.interfaces import AsrUpdate, AsrWord, DiarFrames
 
 UNKNOWN = speaker_label(None)   # "SPEAKER_??"
@@ -61,6 +61,8 @@ class _Placed:
     in_skip: bool = False       # the word overlaps audio the diarizer skipped (G2b gate)
     unknown: bool = False       # the diarizer skipped ahead over this word (safeguard): SPEAKER_??
     was_guessed: bool = False   # shown with a guessed speaker (stays True after a recheck)
+    shares: tuple = ()          # every speaker's share of the evidence during the word
+    unsure: bool = False        # below the sure-label cut-off: shown without a speaker (SPEAKER_??)
 
 
 @dataclass
@@ -98,8 +100,9 @@ class _Cand:
 class FusionStream:
     def __init__(self, stream_id: str, local: bool, cfg: FusionCfg, max_speakers: int,
                  emit: Callable[[object], None], seg_counter: itertools.count,
-                 allow_guess: bool = True) -> None:
+                 allow_guess: bool = True, labels: SessionLabels | None = None) -> None:
         self.stream_id = stream_id
+        self.labels = labels or SessionLabels()     # speaker numbers unique across feeds
         self.local = local
         # live feeds can't wait forever for a slow diarizer, so after max_wait they guess (and fix
         # it later with Relabel). Faster-than-real-time replays wait instead: nothing is "late" there.
@@ -125,6 +128,8 @@ class FusionStream:
         self.backstop_s = 40.0                  # max_backlog_s + 30: a diarizer that stopped altogether
         self.paced = False                      # the engine sends the backlog (set_backlog) for this feed
         self.n_unknown = 0                      # words committed as SPEAKER_?? (skipped ahead)
+        self.n_unsure = 0                       # words left without a speaker (below sure_share)
+        self.n_label_withdrawn = 0              # lines shown with a label that later lost it
         # stats
         self.n_words_committed = 0
         self.n_guessed = 0
@@ -264,13 +269,14 @@ class FusionStream:
                     break
                 if covered >= pw.w.t1 + wait or (covered >= pw.w.t1 and self._utt_done(pw.utt_id)):
                     ws = self.timeline.word_speaker(pw.w.t0, pw.w.t1)
-                    self._place(pw, ws.speaker, ws.conf, guessed=False, overlap=ws.overlap)
+                    self._place(pw, ws.speaker, ws.conf, guessed=False, overlap=ws.overlap, shares=ws.shares)
                 elif self.allow_guess and not self.hold and late >= max_wait:
                     ws = self.timeline.word_speaker(pw.w.t0, pw.w.t1)
                     if covered >= pw.w.t1:          # evidence covers the whole word: not a guess
-                        self._place(pw, ws.speaker, ws.conf, guessed=False, overlap=ws.overlap)
+                        self._place(pw, ws.speaker, ws.conf, guessed=False, overlap=ws.overlap, shares=ws.shares)
                     else:
-                        self._place(pw, ws.speaker, ws.conf * 0.5, guessed=True, overlap=ws.overlap)
+                        self._place(pw, ws.speaker, ws.conf * 0.5, guessed=True, overlap=ws.overlap,
+                                    shares=ws.shares)
                 elif self.allow_guess and self.hold and late >= self.backstop_s:
                     self._place_unknown(pw)             # the diarizer stopped: unknown, never a guess
                 else:
@@ -300,10 +306,28 @@ class FusionStream:
     def _label(self, idx: int | None) -> str | None:
         if self.local:
             return self.cfg.local_speaker_name
-        return None if idx is None else speaker_label(idx)
+        return None if idx is None else self.labels.label(self.stream_id, idx)
+
+    @property
+    def _sure_cut(self) -> float:
+        """The sure-label cut-off for this stream (0 = off; never for the local microphone)."""
+        return 0.0 if self.local else float(getattr(self.cfg, "sure_share", 0.0) or 0.0)
+
+    def _is_sure(self, item: _Placed, spk: str) -> bool:
+        cut = self._sure_cut
+        if cut <= 0:
+            return True
+        return not item.guessed and spk != UNKNOWN and self._share(item, spk) >= cut
+
+    def _share(self, item: _Placed, spk: str) -> float:
+        """The share of the evidence that `spk` holds during this word."""
+        idx = self.labels.index(self.stream_id, spk)
+        if idx is None or idx >= len(item.shares):
+            return 0.0
+        return item.shares[idx]
 
     def _place(self, pw: _PWord, spk_idx: int | None, conf: float, guessed: bool,
-               overlap: bool = False) -> None:
+               overlap: bool = False, shares: tuple = ()) -> None:
         spk = self._label(spk_idx)
         if spk is None:   # diarizer saw nobody: inherit the running speaker
             spk = (self.cand.speaker if self.cand else None) or (self.cur.speaker if self.cur else None) \
@@ -311,9 +335,12 @@ class FusionStream:
             conf = min(conf, 0.3)
         if guessed:
             self.n_guessed += 1
-        item = _Placed(pw, spk, conf, guessed, overlap, was_guessed=guessed)
+        item = _Placed(pw, spk, conf, guessed, overlap, was_guessed=guessed, shares=tuple(shares))
         if self.skips:
             self._check_skip(item, [sk for sk in self.skips if sk[1] > pw.w.t0 and sk[0] < pw.w.t1])
+        if not self._is_sure(item, spk):
+            self._place_unsure(item)            # not sure who said it: its own line, no speaker
+            return
         gap = pw.w.t0 - self.last_t1 if self.last_t1 is not None else float("inf")
         self.last_t1 = max(self.last_t1 or pw.w.t1, pw.w.t1)
         seg_gap = self.cfg.segment_gap_ms / 1000
@@ -326,17 +353,21 @@ class FusionStream:
             return
         if spk == self.cur.speaker:
             if self.cand is not None:          # a blip: fold it back into the current speaker
-                self.n_flicker_suppressed += 1
-                self._append(self.cand.items, relabel_to=self.cur.speaker)
-                self.cand = None
+                self._fold_cand()
+            if self.cur is None or self.cur.speaker != spk:   # the blip became an unlabelled line
+                self._close_cur()
+                self._open(spk, [item])
+                return
             self._append([item])
             self._maybe_split_long()
             return
         # a different speaker
         if self.cand is not None and self.cand.speaker != spk:
-            self.n_flicker_suppressed += 1
-            self._append(self.cand.items, relabel_to=self.cur.speaker)
-            self.cand = None
+            self._fold_cand()
+            if self.cur is None or self.cur.speaker == UNKNOWN:
+                self._close_cur()
+                self._open(spk, [item])
+                return
         if self.cand is None:
             self.cand = _Cand(spk)
         self.cand.items.append(item)
@@ -359,6 +390,37 @@ class FusionStream:
         self._close_cur()
         self._open(UNKNOWN, [item])
 
+    def _place_unsure(self, item: _Placed, resolve: bool = True) -> None:
+        """A word whose speaker isn't sure: shown without one. Consecutive unsure words share a
+        line; they never join a labelled line."""
+        item.unsure, item.spk = True, UNKNOWN
+        self.n_unsure += 1
+        if resolve and self.cand is not None:
+            self._resolve_cand()
+        pw = item.pw
+        gap = pw.w.t0 - self.last_t1 if self.last_t1 is not None else float("inf")
+        self.last_t1 = max(self.last_t1 or pw.w.t1, pw.w.t1)
+        if self.cur is not None and self.cur.speaker == UNKNOWN and gap <= self.cfg.segment_gap_ms / 1000:
+            self._append([item])
+            self._maybe_split_long()
+            return
+        self._close_cur()
+        self._open(UNKNOWN, [item])
+
+    def _fold_cand(self) -> None:
+        """Fold a brief switch to another speaker back into the current line (anti-flicker) - only
+        if those words are sure for the current speaker too; otherwise they become an unlabelled
+        line of their own."""
+        c, self.cand = self.cand, None
+        if c is None:
+            return
+        self.n_flicker_suppressed += 1
+        if self.cur is not None and all(self._is_sure(it, self.cur.speaker) for it in c.items):
+            self._append(c.items, relabel_to=self.cur.speaker)
+            return
+        for it in c.items:
+            self._place_unsure(it, resolve=False)
+
     def _resolve_cand(self) -> None:
         c = self.cand
         if c is None:
@@ -367,9 +429,7 @@ class FusionStream:
                 (c.duration >= CAND_MIN_S and c.mean_conf >= CAND_MIN_CONF) or self.cur is None:
             self._switch_to_cand()
         else:
-            self.n_flicker_suppressed += 1
-            self._append(c.items, relabel_to=self.cur.speaker)
-            self.cand = None
+            self._fold_cand()
 
     def _switch_to_cand(self) -> None:
         c = self.cand
@@ -426,6 +486,8 @@ class FusionStream:
             return
         segs = list(self.recent) + ([self.cur] if self.cur and self.cur.words else [])
         for seg in segs:
+            if seg.speaker == UNKNOWN:                 # unlabelled lines stay unlabelled
+                continue
             todo = [p for p in seg.words if p.guessed and self.timeline.covered_until >= p.pw.w.t1]
             if not todo:
                 continue
@@ -433,7 +495,7 @@ class FusionStream:
                 ws: WordSpeaker = self.timeline.word_speaker(p.pw.w.t0, p.pw.w.t1)
                 p.guessed = False
                 if ws.speaker is not None:
-                    p.spk, p.conf = speaker_label(ws.speaker), ws.conf
+                    p.spk, p.conf, p.shares = self._label(ws.speaker), ws.conf, tuple(ws.shares)
             if any(p.guessed for p in seg.words):
                 continue
             weight: dict[str, float] = {}
@@ -459,18 +521,38 @@ class FusionStream:
     def _emit_commit(self, seg: _Segment, force: bool = False) -> None:
         if len(seg.words) == seg.n_emitted and seg.speaker_emitted == seg.speaker and not force:
             return
+        if seg.speaker != UNKNOWN and self._sure_cut > 0 and \
+                not all(p.unknown or self._is_sure(p, seg.speaker) for p in seg.words):
+            # a relabel left a word below the cut-off in a labelled line: the line loses its label
+            if seg.speaker_emitted not in (None, UNKNOWN):
+                self.n_label_withdrawn += 1
+            seg.speaker = UNKNOWN
+            for p in seg.words:
+                if not p.unknown and not p.unsure:
+                    p.unsure, p.spk = True, UNKNOWN
+                    self.n_unsure += 1
         seg.n_emitted = len(seg.words)
         seg.speaker_emitted = seg.speaker
         confs = [p.conf for p in seg.words]
+        sure_on = self._sure_cut > 0
         self.emit(Commit(
             stream_id=self.stream_id, seg_id=seg.seg_id, speaker=seg.speaker,
             speaker_conf=round(sum(confs) / len(confs), 3),
             text=" ".join(p.pw.w.w for p in seg.words),
             words=[Word(w=p.pw.w.w, t0=round(p.pw.w.t0, 3), t1=round(p.pw.w.t1, 3),
-                        speaker=UNKNOWN if p.unknown else seg.speaker,
-                        guessed=p.was_guessed, unknown=p.unknown) for p in seg.words],
+                        speaker=UNKNOWN if (p.unknown or p.unsure) else seg.speaker,
+                        guessed=p.was_guessed, unknown=p.unknown,
+                        share=self._word_share(p, seg.speaker),
+                        unsure=(p.unsure or None) if sure_on else None) for p in seg.words],
             t0=round(seg.t0, 3), t1=round(seg.t1, 3), utt_id=seg.words[-1].pw.utt_id,
         ))
+
+    def _word_share(self, p: _Placed, spk: str) -> float | None:
+        """Recorded so runs can be re-scored at other cut-offs: the shown speaker's share, or the
+        top share for a word shown without a speaker."""
+        if self.local or not p.shares:
+            return None
+        return round(self._share(p, spk) if spk != UNKNOWN else max(p.shares), 3)
 
     def _publish(self) -> None:
         if self.cur is not None and self.cur.words:
@@ -502,6 +584,7 @@ class Fusion:
                  clock: Callable[[], float]) -> None:
         self.cfg = cfg
         self.max_speakers = max_speakers
+        self.labels = SessionLabels()          # speaker numbers: never shared between feeds
         self.sink = sink
         self.clock = clock
         self.streams: dict[str, FusionStream] = {}
@@ -517,7 +600,7 @@ class Fusion:
         s = self.streams.get(stream_id)
         if s is None:
             s = self.streams[stream_id] = FusionStream(stream_id, local, self.cfg, self.max_speakers,
-                                                       self._emit, self._segc, allow_guess)
+                                                       self._emit, self._segc, allow_guess, self.labels)
         return s
 
     def on_asr(self, stream_id: str, utt_id: str, upd: AsrUpdate, now: float, local: bool = False) -> None:
@@ -551,3 +634,4 @@ class Fusion:
         s = self.streams.pop(stream_id, None)
         if s is not None:
             s.flush(now)
+        self.labels.retire(stream_id)

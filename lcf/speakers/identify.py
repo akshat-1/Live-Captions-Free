@@ -75,8 +75,11 @@ def label_index(label: str) -> int | None:
 
 class SpeakerIdentifier:
     def __init__(self, cfg, embedder, store, get_audio, emit, max_speakers: int = 4,
-                 cpus: list[int] | None = None) -> None:
+                 cpus: list[int] | None = None, labels=None) -> None:
         self.cfg, self.emb, self.store = cfg, embedder, store
+        # labels -> the feed's diarizer index (fusion's SessionLabels: numbers are unique across
+        # feeds, so SPEAKER_05 may be index 0 of a second feed). None: SPEAKER_0n = index n-1
+        self.labels = labels
         self.cpus = cpus                     # G2b experiment: pin this thread (None = not pinned)
         self.get_audio, self.emit = get_audio, emit
         self.max_speakers = max_speakers
@@ -222,7 +225,9 @@ class SpeakerIdentifier:
         cl = st.clusters.get(ev.speaker)
         if cl is None:                                   # a label first heard after a skip: strict too
             cl = st.clusters[ev.speaker] = Cluster(ev.speaker, strict=st.versioned)
-        idx = label_index(ev.speaker)
+        idx = self._index(ev.stream_id, ev.speaker)
+        if idx is None:
+            return
         # merge words into spans (small gaps inside a sentence), keep clean ones
         spans, cur = [], [words[0].t0, words[0].t1]
         for w in words[1:]:
@@ -292,6 +297,11 @@ class SpeakerIdentifier:
                 self._decide(ev.stream_id, cl, e)
         if cl.strict and not st.degraded:
             self._recover(ev.stream_id, cl)
+
+    def _index(self, sid: str, label: str) -> int | None:
+        if self.labels is not None:
+            return self.labels.index(sid, label)
+        return label_index(label)
 
     def _withdraw(self, sid: str, t0: float = 0.0, t1: float = 0.0) -> None:
         st = self._stream(sid)

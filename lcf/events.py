@@ -27,6 +27,8 @@ class Word(BaseModel):
     speaker: str | None = None
     guessed: bool | None = None   # committed words: speaker guessed at max_wait when first shown
     unknown: bool | None = None   # committed words: the diarizer skipped this audio (SPEAKER_??)
+    share: float | None = None    # committed words: the shown speaker's share of the evidence (0-1)
+    unsure: bool | None = None    # committed words: not sure who spoke (SPEAKER_??, no label shown)
 
 
 class Tentative(_Base):
@@ -111,6 +113,8 @@ class FeedInfo(BaseModel):
     pid: int | None = None          # process playing the audio (lets the overlay dock to its window)
     app: str = ""                   # its application / binary name, e.g. "firedragon", "mpv"
     mic: str | None = None          # local feeds: the PipeWire source name (None = default mic)
+    serial: int | None = None       # app feeds: the audio stream captured (as in the `list` op's apps);
+                                    # one process can play several streams (browser tabs)
 
 
 class Feeds(_Base):
