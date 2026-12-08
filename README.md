@@ -41,8 +41,9 @@ transcript storage all happen locally; no audio or text ever leaves your machine
 - **Captions anything** — any app playing audio (browser tabs, Zoom, Discord, mpv, VLC…), stream
   URLs (HLS / RTSP / RTMP), local files, and your microphone. Only the chosen app is heard: system
   sounds and other apps are never captioned.
-- **Floating caption bar** — minimal, click-through, stays above fullscreen video. On KDE it also
-  docks to the bottom of the captioned app's window and follows it.
+- **Floating caption bar** — minimal, click-through, stays above fullscreen video. Drag it
+  anywhere on the screen (or onto another screen); on KDE it can optionally follow the captioned
+  app's window.
 - **Linux, Windows and macOS** — per-app capture with each system's own audio API (PipeWire,
   WASAPI process loopback, ScreenCaptureKit); one start script sets everything up.
 - **Switch feeds instantly** — pick another app from the bar; models stay loaded (≈ 0.02 s switch).
@@ -184,16 +185,19 @@ After this, `./start.sh` uses `.venv-lcf` and runs on the GPU automatically.
 | Search what was said | **•••** → *Transcript…* (or the transcript shortcut below) |
 | Names, products, jargon | **•••** → *Custom words…* (one per line) |
 | Language | **•••** → *Language* → pick one (downloads once if needed; loads in a few seconds while the current language keeps captioning) |
-| Move the bar | drag the **dots** on its left edge up or down · double-click them to reset |
+| Move the bar | drag the **dots** on its left edge, anywhere on the screen · double-click them to reset |
+| Move the bar with the video window (KDE) | **•••** → *Follow the video window* |
 | Pause / stop | **•••** → *Pause* / *Stop captioning* |
 | Text size | **•••** → *Text size* |
 | Save the transcript | **•••** → *Save transcript* → Markdown / SRT / WebVTT |
 | Hide / show | **•••** → *Hide captions*, the tray icon, or the show / hide shortcut below |
 
 Everything except the dots and the **•••** button is click-through, so the bar never blocks the
-video controls under it. On KDE, when a feed is attached, the bar docks to the bottom of that app's
-window and follows it when it moves, resizes or goes fullscreen; elsewhere it stays where you put it. When nobody is speaking (or the video is
-paused) it shrinks to a small pill.
+video controls under it. The bar is a free-floating window: it stays where you put it, and it can
+go anywhere on the screen, inside or outside the video's window. On KDE you can turn on **•••** →
+*Follow the video window*: the bar then moves with the captioned app's window when it moves,
+resizes or goes fullscreen, keeping the offset you dragged it to (and it can still be placed outside
+that window). When nobody is speaking (or the video is paused) it shrinks to a small pill.
 
 ### Global shortcuts
 
@@ -631,7 +635,7 @@ lcf/asr/       streaming speech-to-text adapters (one per model family)
 lcf/diar/      streaming Sortformer (+ worker process on the GPU)
 lcf/fusion/    word ↔ speaker alignment, anti-flicker, tentative / commit / relabel
 lcf/server/    lcf-daemon: WebSocket service, feed switching, port discovery
-lcf/overlay/   caption bar (PySide6; Wayland layer-shell + docking, Windows / macOS click-through)
+lcf/overlay/   caption bar (PySide6; Wayland layer-shell, optional window following, Windows / macOS click-through)
 lcf/sinks/     terminal view, JSONL log, SQLite sessions
 lcf/export.py  Markdown / SRT / VTT export
 lcf/bench/     metrics and benchmark gates

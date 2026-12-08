@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.3 (2026-12-09)
+
+- Caption bar: it is a free-floating window again. On KDE it used to be tied to the captioned
+  app's window: it stayed centred on that window and could only be dragged up and down inside it.
+  Now the dots drag it anywhere on the screen, in every direction, or onto another screen, and it
+  stays where you put it. Following the app's window is an option (**•••** → *Follow the video
+  window*, off by default); while following, the bar keeps the offset you dragged it to and can
+  still sit outside that window. Settings saved by older versions no longer turn following on.
+- The overlay tests no longer read or write your real overlay settings.
+
 ## 0.2.2 (2026-12-06)
 
 - Python 3.14 is supported (3.11 to 3.14). Python 3.15 and newer are refused with a clear

@@ -23,6 +23,7 @@ _SYMS = {
     "kbd": "_ZN12LayerShellQt6Window24setKeyboardInteractivityENS0_21KeyboardInteractivityE",
     "zone": "_ZN12LayerShellQt6Window16setExclusiveZoneEi",
     "margins": "_ZN12LayerShellQt6Window10setMarginsERK8QMargins",
+    "screen": "_ZN12LayerShellQt6Window9setScreenEP7QScreen",          # LayerShellQt 6.x; optional
 }
 
 
@@ -50,6 +51,11 @@ class LayerShell:
                             ("zone", [ctypes.c_int]), ("margins", [ctypes.POINTER(_QMargins)])):
                 m = getattr(lib, _SYMS[k])
                 m.restype, m.argtypes = None, [ctypes.c_void_p, *args]
+            try:
+                m = getattr(lib, _SYMS["screen"])
+                m.restype, m.argtypes = None, [ctypes.c_void_p, ctypes.c_void_p]
+            except AttributeError:
+                pass                                  # older LayerShellQt: the compositor picks
             ptr = f(shiboken6.getCppPointer(qwindow)[0])
         except (OSError, AttributeError) as e:
             log.info("layer-shell unavailable (%s); using a normal always-on-top window", e)
@@ -70,6 +76,13 @@ class LayerShell:
 
     def set_exclusive_zone(self, z: int) -> None:
         self._call("zone", z)
+
+    def set_screen(self, qscreen) -> None:
+        """Put the surface on this screen (before it is shown). No-op on older LayerShellQt."""
+        if qscreen is None or not hasattr(self._lib, _SYMS["screen"]):
+            return
+        import shiboken6
+        self._call("screen", shiboken6.getCppPointer(qscreen)[0])
 
     def set_margins(self, left: int = 0, top: int = 0, right: int = 0, bottom: int = 0) -> None:
         m = _QMargins(left, top, right, bottom)

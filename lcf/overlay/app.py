@@ -4,15 +4,17 @@ Runs on the system Python with PySide6 (no engine dependencies). On KDE/wlroots 
 layer-shell surface on the *overlay* layer, so it stays above fullscreen video; elsewhere it is a
 frameless always-on-top window.
 
-Minimal by design: just the captions, a grip on the left (drag up/down to move, double-click to
-reset) and a "•••" button on the right that opens the picker: which app to caption (every app
-playing audio is listed), your microphone as "You", pause, text size, hide. With nothing attached
-the whole bar is a "Choose what to caption" button. Everything else is click-through: clicks go to
-the video underneath.
-When the attached feed is an app with a window (KDE), the bar docks to the bottom of that window:
-it follows the window when it moves, resizes or goes fullscreen, and the drag sets how high above
-the window's bottom edge it sits. Unlocked mode (tray menu, `lcf-ctl overlay unlock`) makes the
-whole bar draggable and lets you scroll to change the text size; L or Esc locks it again.
+Minimal by design: just the captions, a grip on the left (drag to move it anywhere on the screen,
+or onto another screen; double-click to reset) and a "•••" button on the right that opens the
+picker: which app to caption (every app playing audio is listed), your microphone as "You", pause,
+text size, hide. With nothing attached the whole bar is a "Choose what to caption" button.
+Everything else is click-through: clicks go to the video underneath.
+The bar is a free-floating window: it stays where you put it, independent of other windows.
+Optionally (KDE, "••• > Follow the video window") it follows the attached app's window when that
+window moves, resizes or goes fullscreen, keeping the offset you dragged it to; even then it can
+be placed anywhere on the screen, inside or outside that window. Unlocked mode (tray menu,
+`lcf-ctl overlay unlock`) makes the whole bar draggable and lets you scroll to change the text
+size; L or Esc locks it again.
 """
 from __future__ import annotations
 
@@ -25,7 +27,8 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QPoint, QPointF, QRect, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPen, QPixmap, QRegion, QTextDocument
+from PySide6.QtGui import (QColor, QFont, QFontMetrics, QGuiApplication, QIcon, QPainter, QPen, QPixmap,
+                           QRegion, QTextDocument)
 from PySide6.QtWebSockets import QWebSocket
 from PySide6.QtWidgets import (QApplication, QFileDialog, QInputDialog, QLabel, QMenu,
                                QSystemTrayIcon, QWidgetAction)
@@ -43,12 +46,17 @@ CONF = platform.config_dir() / "overlay.json"
 
 
 def load_conf() -> dict:
-    d = {"font_px": 26, "width_frac": 0.62, "bottom": 90, "left": None, "max_lines": 2,
-         "dock_lift": 0.07, "dock": True}
+    d = {"font_px": 26, "width_frac": 0.62, "bottom": 90, "left": None, "max_lines": 2, "screen": None,
+         "follow_window": False, "dock_lift": 0.07, "dock_dx": 0.0}
     try:
-        d.update(json.loads(CONF.read_text()))
+        saved = json.loads(CONF.read_text())
+        if isinstance(saved, dict):
+            d.update(saved)
     except (OSError, ValueError):
         pass
+    # "dock" (<= 0.2.2) was saved as on by default without anyone choosing it and tied the bar to
+    # the captioned app's window; the bar is now free-floating unless "follow_window" is chosen
+    d.pop("dock", None)
     return d
 
 
@@ -168,6 +176,7 @@ class CaptionBar(QLabel):
         self.layer: LayerShell | None = None
         self._drag: QPoint | None = None
         self.dock_rect = None                  # (x, y, w, h, fullscreen) of the attached app's window
+                                               # (used only when conf["follow_window"] is on)
         self._pills: list[tuple[QRect, object]] = []   # clickable speaker pills -> Row
         self.setMouseTracking(True)
         self.setAttribute(Qt.WA_TranslucentBackground)
@@ -189,25 +198,64 @@ class CaptionBar(QLabel):
     GRIP = 26                                  # px: drag handle on the left edge
     BTN = 34                                   # px: "•••" button on the right edge
 
+    def _qscreen(self):
+        """The screen the bar is on: the one it was last dragged to, if it is still connected."""
+        name = self.conf.get("screen")
+        if name:
+            for s in QGuiApplication.screens():
+                if s.name() == name:
+                    return s
+        return self.screen() or QApplication.primaryScreen()
+
     def _screen(self):
-        return (self.screen() or QApplication.primaryScreen()).geometry()
+        return self._qscreen().geometry()
+
+    def _following(self):
+        """The attached app's window (x, y, w, h, fullscreen) when the bar follows it, else None."""
+        return self.dock_rect if self.conf.get("follow_window") else None
+
+    def _anchor(self, w: int) -> tuple[float, float]:
+        """Where the bar sits with no offset: (left, bottom) margins on the screen."""
+        scr = self._screen()
+        d = self._following()
+        if d is not None:                      # centred on the bottom edge of the followed window
+            x, y, dw, dh, _ = d
+            return x - scr.x() + (dw - w) / 2, scr.y() + scr.height() - (y + dh)
+        return (scr.width() - w) / 2, 0.0
+
+    def _clamp(self, w: int, left: float, bottom: float) -> tuple[int, int]:
+        """Keep the whole bar on its screen (the only limit: never inside another window's edges)."""
+        scr = self._screen()
+        left = max(0, min(int(left), scr.width() - min(w, scr.width())))
+        bottom = max(0, min(int(bottom), scr.height() - max(self.height(), 40)))
+        return left, bottom
+
+    def _width(self) -> int:
+        w = int(self._screen().width() * self.conf["width_frac"])
+        d = self._following()
+        return max(240, min(w, int(d[2] * 0.94))) if d is not None else w
 
     def _geometry(self) -> tuple[int, int, int]:
         """(width, left margin, bottom margin) on the screen."""
-        scr = self._screen()
-        w = int(scr.width() * self.conf["width_frac"])
-        d = self.dock_rect if self.conf.get("dock", True) else None
-        if d is not None:
-            x, y, dw, dh, _ = d
-            w = max(240, min(w, int(dw * 0.94)))
-            left = int(x - scr.x() + (dw - w) / 2)
-            bottom = int(scr.y() + scr.height() - (y + dh) + self.conf["dock_lift"] * dh)
+        w = self._width()
+        ax, ay = self._anchor(w)
+        d = self._following()
+        if d is not None:                      # offset from the window, in fractions of its size
+            left, bottom = ax + self.conf["dock_dx"] * d[2], ay + self.conf["dock_lift"] * d[3]
         else:
-            left = self.conf["left"] if self.conf["left"] is not None else (scr.width() - w) // 2
+            left = self.conf["left"] if self.conf["left"] is not None else ax
             bottom = self.conf["bottom"]
-        left = max(0, min(left, scr.width() - min(w, scr.width())))
-        bottom = max(0, min(bottom, scr.height() - max(self.height(), 40)))
-        return w, left, bottom
+        return (w, *self._clamp(w, left, bottom))
+
+    def _store(self, w: int, left: int, bottom: int) -> None:
+        """Remember a position the user chose, relative to whatever the bar is placed against."""
+        d = self._following()
+        if d is not None:
+            ax, ay = self._anchor(w)
+            self.conf["dock_dx"] = (left - ax) / max(1.0, d[2])
+            self.conf["dock_lift"] = (bottom - ay) / max(1.0, d[3])
+        else:
+            self.conf["left"], self.conf["bottom"] = left, bottom
 
     def place(self) -> None:
         w, left, bottom = self._geometry()
@@ -278,8 +326,11 @@ class CaptionBar(QLabel):
         w, left, bottom = self._geometry()
         self.setFixedWidth(w)
         self.winId()
+        if self.conf.get("screen") and self.windowHandle() is not None:
+            self.windowHandle().setScreen(self._qscreen())
         self.layer = LayerShell.get(self.windowHandle())
         if self.layer is not None:
+            self.layer.set_screen(self._qscreen())
             self.layer.set_layer(LAYER_OVERLAY)
             self.layer.set_anchors(ANCHOR_BOTTOM | ANCHOR_LEFT)
             self.layer.set_exclusive_zone(-1)            # don't push other windows away
@@ -307,13 +358,38 @@ class CaptionBar(QLabel):
         self.render()
 
     def _move_by(self, dx: int, dy: int) -> None:
-        d = self.dock_rect if self.conf.get("dock", True) else None
-        if d is not None:          # docked: up / down = height above the window's bottom edge
-            self.conf["dock_lift"] = max(0.0, min(0.85, self.conf["dock_lift"] - dy / max(1.0, d[3])))
+        """Drag: move freely in both directions, anywhere on the screen."""
+        w, left, bottom = self._geometry()
+        self._store(w, *self._clamp(w, left + dx, bottom - dy))
+        self.place()
+
+    def _screen_change(self, global_pos: QPoint) -> bool:
+        """The bar was dragged onto another screen: move it there, at the same spot under the
+        pointer. Returns True if it changed screens."""
+        target = QGuiApplication.screenAt(global_pos)
+        cur = self._qscreen()
+        if target is None or target is cur:
+            return False
+        old, new = cur.geometry(), target.geometry()
+        w, left, bottom = self._geometry()
+        top_left = QPoint(old.x() + left, old.y() + old.height() - bottom - self.height())
+        self.conf["screen"] = target.name()
+        if self.windowHandle() is not None:
+            self.windowHandle().setScreen(target)
+        w = self._width()
+        nl = top_left.x() - new.x()
+        nb = new.y() + new.height() - (top_left.y() + self.height())
+        self._store(w, *self._clamp(w, nl, nb))
+        if self.layer is not None:             # a layer surface lives on one output: re-create it
+            self._apply_mode()
         else:
-            _, left, bottom = self._geometry()
-            self.conf["left"] = left + dx
-            self.conf["bottom"] = max(0, bottom - dy)
+            self.place()
+        return True
+
+    def set_follow(self, on: bool) -> None:
+        """Follow the attached app's window (KDE) or stay where the user put the bar."""
+        self.conf["follow_window"] = bool(on)
+        save_conf(self.conf)
         self.place()
 
     # ---- mouse: drag by the grip (always) or anywhere (unlocked) -------------------------------
@@ -342,10 +418,11 @@ class CaptionBar(QLabel):
             p = e.globalPosition().toPoint()
             d = p - self._drag
             self._drag = p
-            self._move_by(d.x(), d.y())
+            if self.layer is not None or not self._screen_change(p):   # layer-shell: on release
+                self._move_by(d.x(), d.y())
         else:
             pos = e.position().toPoint()
-            self.setCursor(Qt.SizeVerCursor if self._in_grip(pos) else
+            self.setCursor(Qt.SizeAllCursor if self._in_grip(pos) else
                            Qt.PointingHandCursor if self._btn_rect().contains(pos) or self._empty() or self._idle
                            or self._pill_at(pos) is not None else Qt.ArrowCursor)
             self.setToolTip("Click to name this speaker" if self._pill_at(pos) is not None else "")
@@ -353,11 +430,13 @@ class CaptionBar(QLabel):
     def mouseReleaseEvent(self, e) -> None:
         if self._drag is not None:
             self._drag = None
+            if self.layer is not None:
+                self._screen_change(e.globalPosition().toPoint())
             save_conf(self.conf)
 
     def mouseDoubleClickEvent(self, e) -> None:
         if self._in_grip(e.position()):              # reset the position
-            self.conf.update(dock_lift=0.07, bottom=90, left=None)
+            self.conf.update(dock_lift=0.07, dock_dx=0.0, bottom=90, left=None)
             save_conf(self.conf)
             self.place()
 
@@ -698,6 +777,12 @@ class App:
             m.addAction("Resume" if paused else "Pause").triggered.connect(
                 lambda: self.client.request({"op": "resume" if paused else "pause"}))
             m.addAction("Stop captioning").triggered.connect(lambda: self.client.request({"op": "detach"}))
+        if self.tracker.available:
+            follow = m.addAction("Follow the video window")
+            follow.setCheckable(True)
+            follow.setChecked(bool(self.conf.get("follow_window")))
+            follow.setToolTip("Move the captions with the captioned app's window. Off: they stay where you put them.")
+            follow.triggered.connect(lambda on: self.bar.set_follow(on))
         size = styled_menu(m, "Text size")
         size.addAction("Larger").triggered.connect(lambda: self.bar.resize_text(2))
         size.addAction("Smaller").triggered.connect(lambda: self.bar.resize_text(-2))
