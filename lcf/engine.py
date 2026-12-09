@@ -673,6 +673,10 @@ class Engine:
         if not st.source.realtime:
             # max-speed replay: wait for the slowest reader instead of overwriting unread audio
             limit = st.ring.capacity - b.samples.shape[0] - SR
+            if self.voice_gate:
+                # a line ends only after the diarizer has covered it; keep 60 s behind the diarizer
+                # so its audio is still there to voice-check (live, the 30 s ring is far ahead)
+                limit -= 60 * SR
             while not self._stop.is_set():
                 slowest = st.asr_cursor if st.diar is None or st.diar_done else min(st.asr_cursor, st.diar_cursor)
                 if st.ring.end - slowest <= limit:
@@ -1246,7 +1250,8 @@ class Engine:
                 elif ev.speaker != UNKNOWN_SPEAKER:
                     if not ev.final:                # undecided: shown without a speaker for now
                         return self._emit_sinks(_unlabelled(ev, pending=True))
-                    self.speakers.verify(ev)        # decided when its voice has been checked
+                    x = self.audio_for(ev.stream_id, ev.t0, ev.t1)   # copied now: the buffer moves on
+                    self.speakers.verify(ev, None if x is None else (ev.t0, x))
                     return
         self._emit_sinks(ev)
 

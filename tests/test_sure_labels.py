@@ -106,13 +106,16 @@ def test_voice_check_shows_lines_without_a_speaker_until_decided():
         _to_sinks, _gate_relabel, _on_verdict = Engine._to_sinks, Engine._gate_relabel, Engine._on_verdict
         voice_gate = True
         streams = {"app": SimpleNamespace(local=False)}
-        speakers = SimpleNamespace(verify=checked.append, on_commit=lambda ev: None)
+        speakers = SimpleNamespace(verify=lambda ev, audio=None: checked.append(ev), on_commit=lambda ev: None)
         clock = SimpleNamespace(seconds=lambda: 9.0)
         _gate_shown: dict = {}
         _gate_relabelled: set = set()
 
         def _emit_sinks(self, ev):
             sent.append(ev)
+
+        def audio_for(self, sid, t0, t1):
+            return None
     e = E()
     words = [Word(w="hi", t0=0, t1=0.4, speaker="SPEAKER_01")]
     c = Commit(stream_id="app", seg_id="a", speaker="SPEAKER_01", speaker_conf=0.9, text="hi",
