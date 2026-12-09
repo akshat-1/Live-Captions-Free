@@ -132,3 +132,7 @@ def test_voice_check_shows_lines_without_a_speaker_until_decided():
     e._to_sinks(b)
     e._on_verdict(checked[-1], False, {"checked": True, "ok": False})
     assert sent[-1].seg_id == "b" and sent[-1].speaker == "SPEAKER_??" and sent[-1].words[0].unsure
+    c2 = c.model_copy(update={"seg_id": "n", "final": True})
+    e._to_sinks(c2)
+    e._on_verdict(checked[-1], True, {"checked": True, "new_voice": True, "new_label": "SPEAKER_07"})
+    assert sent[-1].speaker == "SPEAKER_07" and sent[-1].words[0].speaker == "SPEAKER_07"

@@ -115,6 +115,13 @@ class FusionCfg(BaseModel):
     voice_margin: float = 0.05
     voice_min_line_s: float = 1.5     # clean speech in the line needed to check it
     voice_min_label_s: float = 6.0    # sure speech a label needs before it can confirm lines
+    # (c) label in doubt: after a failed check, lines of that label too short to check are unlabelled
+    # until one of its lines passes again. on | off
+    voice_doubt: str = "off"
+    # (d) new voices: a checked line far from every known label voice (< new_voice_max) gets a
+    # label of its own (a new number) once a second line of the same voice confirms it. on | off
+    new_voices: str = "off"
+    new_voice_max: float = 0.35
 
 
 class EngineCfg(BaseModel):

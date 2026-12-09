@@ -244,3 +244,42 @@ def test_a_line_waiting_for_frames_is_still_decided_at_the_end(tmp_path):
     ident.flush(final=True)
     assert verdicts == [("late", True)]
     ident.stop(); store.close()
+
+
+def test_new_voice_gets_its_own_label_and_a_label_in_doubt_withholds_short_lines(tmp_path):
+    """[fusion] voice_doubt + new_voices: a fifth person squeezed into label 1 by the diarizer is not
+    shown as label 1; their first line is a candidate (unlabelled), the second confirms a new label;
+    meanwhile label 1 is in doubt, so its lines too short to check are unlabelled until a line of
+    label 1 passes the check again."""
+    from lcf.config import FusionCfg
+    from lcf.fusion.aligner import SessionLabels
+    w = World()
+    verdicts = {}
+    store = ProfileStore(tmp_path / "v.db")
+    labels = SessionLabels()
+    for i in range(4):
+        labels.label("s", i)                              # SPEAKER_01..04 = diarizer 0..3
+    ident = SpeakerIdentifier(SpeakersCfg(), FakeEmbedder(), store, w.audio, w.events.append, labels=labels,
+                              on_verdict=lambda ev, ok, info: verdicts.__setitem__(ev.seg_id, (ok, info)),
+                              vcfg=FusionCfg(voice_check="on", voice_doubt="on", new_voices="on"))
+    _line(w, ident, "s", 0, 1, 0.0, 4.0, "a")
+    _line(w, ident, "s", 0, 1, 5.0, 4.0, "b")
+    _line(w, ident, "s", 1, 2, 10.0, 4.0, "c")
+    _line(w, ident, "s", 1, 2, 15.0, 4.0, "d")
+    _line(w, ident, "s", 0, 3, 20.0, 4.0, "h")            # person 3 as label 1: candidate
+    _line(w, ident, "s", 0, 3, 25.0, 1.0, "i")            # too short to check, label 1 in doubt
+    _line(w, ident, "s", 1, 3, 30.0, 4.0, "j")            # person 3 again (as label 2): confirmed
+    _line(w, ident, "s", 0, 1, 35.0, 4.0, "k")            # person 1 as label 1: passes, doubt over
+    _line(w, ident, "s", 0, 1, 40.0, 1.0, "l")            # short: judged by the cut-off again
+    ident.flush(final=True)
+    assert verdicts["h"][0] is False and verdicts["h"][1]["new_voice"] and verdicts["h"][1]["new_label"] is None
+    assert verdicts["i"][0] is False and verdicts["i"][1]["doubt"]
+    assert verdicts["j"][0] is True and verdicts["j"][1]["new_label"] == "SPEAKER_05"
+    assert verdicts["k"][0] is True and not verdicts["k"][1].get("new_voice")
+    assert verdicts["l"][0] is True and not verdicts["l"][1].get("doubt")
+    assert labels.label("s", 4) == "SPEAKER_06"           # the new label's number is never reused
+    # person 3 taught neither label 1 nor label 2
+    for lab, person in (("SPEAKER_01", 1), ("SPEAKER_02", 2)):
+        cl = ident.streams["s"].clusters[lab]
+        assert float(np.dot(cl.centroid, FakeEmbedder().embed(np.full(SR, VOICES[person], np.float32)))) > 0.9
+    ident.stop(); store.close()

@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from lcf.events import Commit, SpeakerName, SpeakerNames
-from lcf.fusion.aligner import SpeakerTimeline
+from lcf.fusion.aligner import SpeakerTimeline, speaker_label
 
 log = logging.getLogger(__name__)
 SR = 16000
@@ -55,12 +55,23 @@ class Cluster:
 
 
 @dataclass
+class _NewVoice:
+    """A voice that sounds like none of the diarizer's labels (the speaker model tracks only a few)."""
+    key: int
+    centroid: np.ndarray
+    n: int = 1
+    label: str | None = None                 # given when a second line confirms it
+
+
+@dataclass
 class _Stream:
     timeline: SpeakerTimeline
     clusters: dict[str, Cluster] = field(default_factory=dict)
     seg_done: dict[str, float] = field(default_factory=dict)   # seg_id -> words processed up to t1
     waiting: list = field(default_factory=list)                # commits the diarizer hasn't covered yet
     verify_waiting: list = field(default_factory=list)         # lines to voice-check, waiting for frames
+    doubt: set = field(default_factory=set)                    # labels whose last voice check failed
+    new_voices: list = field(default_factory=list)             # voices unlike every label: [_NewVoice]
     # degraded_diarization (G2b round 2, amendment 4): from the first skip-ahead until the engine
     # reports the diarizer keeping up again; no automatic names meanwhile
     degraded: bool = False
@@ -82,7 +93,7 @@ class SpeakerIdentifier:
         from lcf.config import FusionCfg
         self.vcfg = vcfg or FusionCfg()          # voice-check settings ([fusion] voice_*)
         self.on_verdict = on_verdict
-        self.n_voice_checked = self.n_voice_rejected = 0
+        self.n_voice_checked = self.n_voice_rejected = self.n_new_voices = 0
         self.voice_rejects: collections.Counter = collections.Counter()  # why line speech wasn't clean enough to check
         # labels -> the feed's diarizer index (fusion's SessionLabels: numbers are unique across
         # feeds, so SPEAKER_05 may be index 0 of a second feed). None: SPEAKER_0n = index n-1
@@ -355,6 +366,7 @@ class SpeakerIdentifier:
         v = self.vcfg
         info: dict = {"checked": False, "clean_s": 0.0}
         ok = True
+        new_voice = False
         idx = self._index(ev.stream_id, ev.speaker)
         words = [w for w in ev.words if not (st.versioned and w.t0 < st.cut)]
         if idx is not None and words and not force:
@@ -374,10 +386,47 @@ class SpeakerIdentifier:
                 info.update(checked=True, own=round(s_own, 3), next=round(s_next, 3), ok=ok)
                 self.n_voice_checked += 1
                 self.n_voice_rejected += int(not ok)
-        if ok:
+                if v.new_voices == "on" and max(s_own, s_next) < v.new_voice_max:
+                    new_voice = True                      # sounds like none of the labels
+                    lab = self._new_voice(st, ev.stream_id, e)
+                    info.update(new_voice=True, new_label=lab)
+                    ok = lab is not None
+                if v.voice_doubt == "on":
+                    if ok and not new_voice:
+                        st.doubt.discard(ev.speaker)
+                    else:
+                        st.doubt.add(ev.speaker)
+        if not info["checked"] and v.voice_doubt == "on" and ev.speaker in st.doubt:
+            ok = False                                    # can't check it, and its label is in doubt
+            info["doubt"] = True
+        if ok and not new_voice:
             self._commit(ev, get_audio=get_audio)         # learn (and name) from lines that pass
         if self.on_verdict is not None:
             self.on_verdict(ev, ok, info)
+
+    def _new_voice(self, st: _Stream, sid: str, e: np.ndarray) -> str | None:
+        """A line unlike every label voice: its own label if it matches a confirmed new voice
+        (or confirms a candidate); None while it is only a candidate or matches two."""
+        v = self.vcfg
+        sims = [float(np.dot(x.centroid, e)) for x in st.new_voices]
+        if sims:
+            i = int(np.argmax(sims))
+            s1 = sims[i]
+            s2 = max((s for j, s in enumerate(sims) if j != i), default=-1.0)
+            if s1 >= v.voice_min:
+                if s1 - s2 < v.voice_margin:
+                    return None                           # sounds like two of them: unsure
+                x = st.new_voices[i]
+                w = min(x.n, self.cfg.max_profile_weight)
+                c = x.centroid * w + e
+                x.centroid, x.n = c / (np.linalg.norm(c) or 1.0), x.n + 1
+                if x.label is None:                       # confirmed by a second line
+                    x.label = self.labels.label(sid, 1000 + x.key) if self.labels is not None \
+                        else speaker_label(self.max_speakers + x.key)
+                    self.n_new_voices += 1
+                return x.label
+        st.new_voices.append(_NewVoice(len(st.new_voices), e))
+        return None
 
     def _verify_ready(self, st: _Stream, everything: bool = False) -> None:
         ready, keep = [], []

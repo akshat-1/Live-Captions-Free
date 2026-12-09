@@ -1269,6 +1269,10 @@ class Engine:
     def _on_verdict(self, ev, ok: bool, info: dict) -> None:
         if ok and ev.seg_id not in self._gate_relabelled:
             out = ev.model_copy(update={"voice": info})
+            if info.get("new_label"):                  # a voice none of the diarizer's labels fit
+                lab = info["new_label"]
+                out = out.model_copy(update={"speaker": lab, "words": [
+                    w.model_copy(update={"speaker": lab}) for w in out.words]})
             self._gate_shown[ev.seg_id] = out
             while len(self._gate_shown) > 500:
                 self._gate_shown.pop(next(iter(self._gate_shown)))

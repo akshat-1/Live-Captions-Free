@@ -37,7 +37,8 @@ SETS = {
     "relay-test": ["EN2002c+IS1009c", "ES2004c+TS3003c"],
 }
 CUTS = [0.6, 0.7, 0.8, 0.85, 0.9, 0.95]
-VOICE = (0.5, 0.05)                               # voice_min, voice_margin for --variant voice/both
+VOICE = (0.5, 0.05)
+EXTRA: list[str] = []                             # extra [fusion] settings (amendment 2 switches)                               # voice_min, voice_margin for --variant voice/both
 GRID_MIN = [0.3, 0.4, 0.5, 0.6, 0.7]
 GRID_MARGIN = [0.0, 0.05, 0.1, 0.2]
 PROFILE = "gpu"
@@ -58,6 +59,9 @@ def settings(variant: str, cut: float):
         over["fusion"].update(voice_min=VOICE[0], voice_margin=VOICE[1])
     if variant == "voice-sweep":                 # every line passes; its similarities are recorded
         over["fusion"].update(voice_min=-2.0, voice_margin=-3.0)
+    for kv in EXTRA:                              # --fusion key=value
+        k, val = kv.split("=", 1)
+        over.setdefault("fusion", {})[k] = float(val) if val.replace(".", "", 1).isdigit() else val
     s = load_settings(**over)
     s.server.sessions_db = str(Path(tempfile.mkdtemp(prefix="lcf-sure-voices-")) / "voices.db")  # never the user's
     return s
@@ -120,7 +124,8 @@ def totals(rows: dict) -> dict:
 
 def run(a) -> None:
     tag = f"{a.set}-{a.variant}" + (f"-{a.cut:g}" if a.variant in ("cut", "both") else "") + \
-        (f"-v{VOICE[0]:g}-{VOICE[1]:g}" if a.variant in ("voice", "both") else "")
+        (f"-v{VOICE[0]:g}-{VOICE[1]:g}" if a.variant in ("voice", "both") else "") + \
+        "".join("-" + kv.replace("=", "") for kv in EXTRA)
     raw = OUT / "raw"
     raw.mkdir(parents=True, exist_ok=True)
     path = OUT / f"{tag}.json"
@@ -144,6 +149,8 @@ def run(a) -> None:
         if a.variant == "voice-sweep":           # cut-off x voice thresholds, from the one run
             row["grid"] = {f"{c:g}|{m:g}|{g:g}": score(at_cut(words, c, m, g), rttm, t0)
                            for c in [0.0] + CUTS for m in GRID_MIN for g in GRID_MARGIN}
+        new = {w[2] for w in words if w[2] != M.UNKNOWN}
+        row["labels_shown"] = len(new)
         row.update(errors=info.get("errors"), wall_s=round(time.monotonic() - t, 1),
                    peak_vram_mb=info.get("peak_vram_mb"))
         res["items"][item] = row
@@ -187,12 +194,15 @@ def main() -> None:
     ap.add_argument("--set", choices=sorted(SETS))
     ap.add_argument("--variant", default="baseline", choices=["baseline", "cut", "voice", "both", "voice-sweep"])
     ap.add_argument("--cut", type=float, default=0.8)
+    ap.add_argument("--fusion", action="append", default=[], metavar="KEY=VALUE",
+                    help="extra [fusion] setting, e.g. voice_doubt=on (repeatable)")
     ap.add_argument("--voice", type=float, nargs=2, metavar=("MIN", "MARGIN"), help="voice_min voice_margin")
     ap.add_argument("--summary", action="store_true")
     a = ap.parse_args()
     import logging
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     global VOICE
+    EXTRA.extend(a.fusion)
     if a.voice:
         VOICE = tuple(a.voice)
     if a.summary:

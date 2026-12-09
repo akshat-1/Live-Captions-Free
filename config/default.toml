@@ -108,6 +108,13 @@ voice_min = 0.5
 voice_margin = 0.05
 voice_min_line_s = 1.5
 voice_min_label_s = 6.0
+# Label in doubt: after a failed voice check, that speaker's lines too short to check stay unlabelled
+# until one of its lines passes again. off | on
+voice_doubt = "off"
+# New voices: a line that sounds like none of the known speakers gets a new speaker number once a
+# second line of the same voice confirms it (the speaker model tracks only 4 voices). off | on
+new_voices = "off"
+new_voice_max = 0.35
 
 [engine]
 pin_other_threads = "off"       # experimental: speech-model + speaker threads off the diarizer's cores
