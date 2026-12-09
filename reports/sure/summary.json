@@ -286,6 +286,103 @@
    }
   }
  },
+ "relay-tune-both-0.8-v0.6-0.1-voice_doubton-new_voiceson-new_voice_max0.4-new_voice_unlabelledon": {
+  "set": "relay-tune",
+  "variant": "both",
+  "cut": 0.8,
+  "profile": "gpu",
+  "speed": "max",
+  "commit": "b8e0be4",
+  "started": "2026-12-09 21:18:10",
+  "totals": {
+   "scored": 3930,
+   "labelled": 2777,
+   "wrong": 39,
+   "unlabelled": 1153,
+   "wrong_pct": 1.404,
+   "unlabelled_pct": 29.34
+  },
+  "offline_totals": {
+   "0.6": {
+    "scored": 3930,
+    "labelled": 2532,
+    "wrong": 24,
+    "unlabelled": 1398,
+    "wrong_pct": 0.948,
+    "unlabelled_pct": 35.57
+   },
+   "0.7": {
+    "scored": 3930,
+    "labelled": 2483,
+    "wrong": 20,
+    "unlabelled": 1447,
+    "wrong_pct": 0.805,
+    "unlabelled_pct": 36.82
+   },
+   "0.8": {
+    "scored": 3930,
+    "labelled": 2442,
+    "wrong": 20,
+    "unlabelled": 1488,
+    "wrong_pct": 0.819,
+    "unlabelled_pct": 37.86
+   },
+   "0.85": {
+    "scored": 3930,
+    "labelled": 2372,
+    "wrong": 17,
+    "unlabelled": 1558,
+    "wrong_pct": 0.717,
+    "unlabelled_pct": 39.64
+   },
+   "0.9": {
+    "scored": 3930,
+    "labelled": 2254,
+    "wrong": 11,
+    "unlabelled": 1676,
+    "wrong_pct": 0.488,
+    "unlabelled_pct": 42.65
+   },
+   "0.95": {
+    "scored": 3930,
+    "labelled": 1603,
+    "wrong": 6,
+    "unlabelled": 2327,
+    "wrong_pct": 0.374,
+    "unlabelled_pct": 59.21
+   }
+  },
+  "items": {
+   "EN2002a+IS1009a": {
+    "scored": 2163,
+    "labelled": 1508,
+    "wrong": 37,
+    "unlabelled": 655,
+    "wrong_pct": 2.454,
+    "unlabelled_pct": 30.28,
+    "hyp_speakers": 6,
+    "ref_speakers": 8,
+    "labels_shown": 6,
+    "errors": [],
+    "wall_s": 235.7,
+    "peak_vram_mb": 2048.0
+   },
+   "ES2004a+TS3003a": {
+    "scored": 1767,
+    "labelled": 1269,
+    "wrong": 2,
+    "unlabelled": 498,
+    "wrong_pct": 0.158,
+    "unlabelled_pct": 28.18,
+    "hyp_speakers": 6,
+    "ref_speakers": 8,
+    "labels_shown": 6,
+    "errors": [],
+    "wall_s": 308.1,
+    "peak_vram_mb": 2048.0
+   }
+  }
+ },
  "relay-tune-both-0.8-v0.6-0.1-voice_doubton-new_voiceson-new_voice_max0.4": {
   "set": "relay-tune",
   "variant": "both",
@@ -668,6 +765,103 @@
     "labels_shown": 5,
     "errors": [],
     "wall_s": 224.1,
+    "peak_vram_mb": 2048.0
+   }
+  }
+ },
+ "relay-tune-both-0.85-v0.6-0.1-voice_doubton-new_voiceson-new_voice_max0.4-new_voice_unlabelledon": {
+  "set": "relay-tune",
+  "variant": "both",
+  "cut": 0.85,
+  "profile": "gpu",
+  "speed": "max",
+  "commit": "b8e0be4",
+  "started": "2026-12-09 21:27:14",
+  "totals": {
+   "scored": 3930,
+   "labelled": 2677,
+   "wrong": 30,
+   "unlabelled": 1253,
+   "wrong_pct": 1.121,
+   "unlabelled_pct": 31.88
+  },
+  "offline_totals": {
+   "0.6": {
+    "scored": 3930,
+    "labelled": 2440,
+    "wrong": 28,
+    "unlabelled": 1490,
+    "wrong_pct": 1.148,
+    "unlabelled_pct": 37.91
+   },
+   "0.7": {
+    "scored": 3930,
+    "labelled": 2382,
+    "wrong": 24,
+    "unlabelled": 1548,
+    "wrong_pct": 1.008,
+    "unlabelled_pct": 39.39
+   },
+   "0.8": {
+    "scored": 3930,
+    "labelled": 2363,
+    "wrong": 24,
+    "unlabelled": 1567,
+    "wrong_pct": 1.016,
+    "unlabelled_pct": 39.87
+   },
+   "0.85": {
+    "scored": 3930,
+    "labelled": 2342,
+    "wrong": 24,
+    "unlabelled": 1588,
+    "wrong_pct": 1.025,
+    "unlabelled_pct": 40.41
+   },
+   "0.9": {
+    "scored": 3930,
+    "labelled": 2245,
+    "wrong": 11,
+    "unlabelled": 1685,
+    "wrong_pct": 0.49,
+    "unlabelled_pct": 42.88
+   },
+   "0.95": {
+    "scored": 3930,
+    "labelled": 1570,
+    "wrong": 6,
+    "unlabelled": 2360,
+    "wrong_pct": 0.382,
+    "unlabelled_pct": 60.05
+   }
+  },
+  "items": {
+   "EN2002a+IS1009a": {
+    "scored": 2163,
+    "labelled": 1494,
+    "wrong": 28,
+    "unlabelled": 669,
+    "wrong_pct": 1.874,
+    "unlabelled_pct": 30.93,
+    "hyp_speakers": 6,
+    "ref_speakers": 8,
+    "labels_shown": 6,
+    "errors": [],
+    "wall_s": 241.3,
+    "peak_vram_mb": 2048.0
+   },
+   "ES2004a+TS3003a": {
+    "scored": 1767,
+    "labelled": 1183,
+    "wrong": 2,
+    "unlabelled": 584,
+    "wrong_pct": 0.169,
+    "unlabelled_pct": 33.05,
+    "hyp_speakers": 5,
+    "ref_speakers": 8,
+    "labels_shown": 5,
+    "errors": [],
+    "wall_s": 221.3,
     "peak_vram_mb": 2048.0
    }
   }
