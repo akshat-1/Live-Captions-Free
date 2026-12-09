@@ -106,3 +106,19 @@ wrong names). The bar is not moved and the test half is not used for tuning.
 
 `reports/sure/summary.json` + `summary.md`: every run with wrong rate, unlabelled share, words,
 per meeting and per set, plus the setting chosen and why. Raw event logs stay uncommitted.
+
+## Amendment 1 (2026-12-09, before any run)
+
+Details the text above left open, fixed before the first run:
+
+* **Profile `gpu`** (speech model and diarizer on the GPU: the setup the live problem was seen
+  on) for every AMI, relay and ES2004a run, including the baseline.
+* **Relays:** "minutes 10–20" means 10 minutes from minute 10, or the last 10 minutes when a
+  meeting is shorter than 20 minutes (IS1009a is 14 min: minutes 4–14). Built by
+  `scripts/make_relay.py`; each relay has 8 distinct reference speakers.
+* **Runner:** `scripts/sure_gate.py`. Offline re-scoring at a cut-off works per word (a word whose
+  recorded share is below the cut-off counts as unlabelled); it is used only to pick candidate
+  cut-offs. The chosen setting is then run for real on the tuning sets before the test run, and
+  must reach ≤ 0.4 % there too. Words of lines changed by a later relabel count as unlabelled in
+  the offline re-scoring (their recorded share belongs to the old speaker).
+* The scorer reproduces the published ES2004a gpu result (18 wrong of 1,816 words = 0.991 %).

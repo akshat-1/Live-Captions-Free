@@ -21,6 +21,10 @@ reports/g2b/*
 !reports/g2b/batt-turbo-off-a8-partial.json
 !reports/g2b/summary-r2.json
 !reports/g2b/summary-r2.md
+!reports/sure/
+reports/sure/*
+!reports/sure/summary.json
+!reports/sure/summary.md
 testdata/*.wav
 testdata/*.mp3
 testdata/*.flac
