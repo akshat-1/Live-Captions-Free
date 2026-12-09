@@ -176,7 +176,7 @@ def summary() -> None:
     (OUT / "summary.md").write_text("\n".join(lines) + "\n")
     (OUT / "summary.json").write_text(json.dumps(
         {k: {kk: v for kk, v in r.items() if kk != "items"} | {"items": {i: {kk: vv for kk, vv in x.items()
-                                                                              if kk != "offline"}
+                                                                              if kk not in ("offline", "grid")}
                                                                          for i, x in r.get("items", {}).items()}}
          for k, r in runs.items()}, indent=1))
     print("\n".join(lines))
