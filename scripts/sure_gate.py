@@ -37,6 +37,9 @@ SETS = {
     "relay-test": ["EN2002c+IS1009c", "ES2004c+TS3003c"],
 }
 CUTS = [0.6, 0.7, 0.8, 0.85, 0.9, 0.95]
+VOICE = (0.5, 0.05)                               # voice_min, voice_margin for --variant voice/both
+GRID_MIN = [0.3, 0.4, 0.5, 0.6, 0.7]
+GRID_MARGIN = [0.0, 0.05, 0.1, 0.2]
 PROFILE = "gpu"
 
 
@@ -49,8 +52,12 @@ def settings(variant: str, cut: float):
     over: dict = {"runtime": {"profile": PROFILE}}
     if variant in ("cut", "both"):
         over["fusion"] = {"sure_share": cut}
-    if variant in ("voice", "both"):
+    if variant in ("voice", "both", "voice-sweep"):
         over.setdefault("fusion", {})["voice_check"] = "on"
+    if variant in ("voice", "both"):
+        over["fusion"].update(voice_min=VOICE[0], voice_margin=VOICE[1])
+    if variant == "voice-sweep":                 # every line passes; its similarities are recorded
+        over["fusion"].update(voice_min=-2.0, voice_margin=-3.0)
     s = load_settings(**over)
     s.server.sessions_db = str(Path(tempfile.mkdtemp(prefix="lcf-sure-voices-")) / "voices.db")  # never the user's
     return s
@@ -72,13 +79,13 @@ def shown_words(events: list) -> list[tuple]:
     for sid, c in last.items():
         for w in c.words:
             spk = M.UNKNOWN if (w.unknown or w.unsure) else c.speaker
-            out.append((w.t0, w.t1, spk, None if sid in relabelled else w.share))
+            out.append((w.t0, w.t1, spk, None if sid in relabelled else w.share, c.voice))
     return sorted(out)
 
 
 def score(words: list[tuple], rttm: Path, t0: float) -> dict:
     turns = M.read_rttm(str(rttm))
-    fw = [M.FinalWord("", a, b, spk, "", 0.0, False, spk == M.UNKNOWN) for a, b, spk, _ in words]
+    fw = [M.FinalWord("", a, b, spk, "", 0.0, False, spk == M.UNKNOWN) for a, b, spk, *_ in words]
     at = M.attribution(fw, turns, lambda t: t - t0)
     n, unk = at["words_scored"], at["words_unknown"]
     lab = n - unk
@@ -89,9 +96,16 @@ def score(words: list[tuple], rttm: Path, t0: float) -> dict:
             "hyp_speakers": len(at["hyp_speakers"]), "ref_speakers": len(at["ref_speakers"])}
 
 
-def at_cut(words: list[tuple], cut: float) -> list[tuple]:
-    return [(a, b, spk if (spk != M.UNKNOWN and s is not None and s >= cut) else M.UNKNOWN, s)
-            for a, b, spk, s in words]
+def at_cut(words: list[tuple], cut: float, vmin: float | None = None, vmargin: float | None = None) -> list[tuple]:
+    """Re-score: a word keeps its speaker if its share >= cut (0 = no cut-off) and, when vmin is
+    given, its line passes the voice check at (vmin, vmargin) (unchecked lines pass)."""
+    out = []
+    for a, b, spk, s, v in words:
+        ok = spk != M.UNKNOWN and (cut <= 0 or (s is not None and s >= cut))
+        if ok and vmin is not None and v and v.get("checked"):
+            ok = v["own"] >= vmin and v["own"] - v["next"] >= vmargin
+        out.append((a, b, spk if ok else M.UNKNOWN, s, v))
+    return out
 
 
 def totals(rows: dict) -> dict:
@@ -105,7 +119,8 @@ def totals(rows: dict) -> dict:
 
 
 def run(a) -> None:
-    tag = f"{a.set}-{a.variant}" + (f"-{a.cut:g}" if a.variant in ("cut", "both") else "")
+    tag = f"{a.set}-{a.variant}" + (f"-{a.cut:g}" if a.variant in ("cut", "both") else "") + \
+        (f"-v{VOICE[0]:g}-{VOICE[1]:g}" if a.variant in ("voice", "both") else "")
     raw = OUT / "raw"
     raw.mkdir(parents=True, exist_ok=True)
     path = OUT / f"{tag}.json"
@@ -126,12 +141,18 @@ def run(a) -> None:
         t0 = M.audio_t0(ev)
         row = score(words, rttm, t0)
         row["offline"] = {f"{c:g}": score(at_cut(words, c), rttm, t0) for c in CUTS}
+        if a.variant == "voice-sweep":           # cut-off x voice thresholds, from the one run
+            row["grid"] = {f"{c:g}|{m:g}|{g:g}": score(at_cut(words, c, m, g), rttm, t0)
+                           for c in [0.0] + CUTS for m in GRID_MIN for g in GRID_MARGIN}
         row.update(errors=info.get("errors"), wall_s=round(time.monotonic() - t, 1),
                    peak_vram_mb=info.get("peak_vram_mb"))
         res["items"][item] = row
         res["totals"] = totals(res["items"])
         res["offline_totals"] = {f"{c:g}": totals({k: v["offline"][f"{c:g}"] for k, v in res["items"].items()})
                                  for c in CUTS}
+        if a.variant == "voice-sweep":
+            keys = next(iter(res["items"].values()))["grid"].keys()
+            res["grid_totals"] = {k: totals({i: v["grid"][k] for i, v in res["items"].items()}) for k in keys}
         path.write_text(json.dumps(res, indent=1))
         print(f"{item}: wrong {row['wrong_pct']} % of {row['labelled']} labelled, unlabelled "
               f"{row['unlabelled_pct']} %  ({row['wall_s']} s)", flush=True)
@@ -164,12 +185,16 @@ def summary() -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--set", choices=sorted(SETS))
-    ap.add_argument("--variant", default="baseline", choices=["baseline", "cut", "voice", "both"])
+    ap.add_argument("--variant", default="baseline", choices=["baseline", "cut", "voice", "both", "voice-sweep"])
     ap.add_argument("--cut", type=float, default=0.8)
+    ap.add_argument("--voice", type=float, nargs=2, metavar=("MIN", "MARGIN"), help="voice_min voice_margin")
     ap.add_argument("--summary", action="store_true")
     a = ap.parse_args()
     import logging
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    global VOICE
+    if a.voice:
+        VOICE = tuple(a.voice)
     if a.summary:
         summary()
     else:

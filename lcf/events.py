@@ -65,6 +65,9 @@ class Commit(_Base):
     t0: float
     t1: float
     utt_id: str | None = None
+    final: bool | None = None       # the line is complete (no more words will be added)
+    pending: bool | None = None     # voice check: speaker not decided yet (shown without one)
+    voice: dict | None = None       # voice check result: {"checked", "own", "next", "clean_s", "ok"}
 
 
 class Relabel(_Base):

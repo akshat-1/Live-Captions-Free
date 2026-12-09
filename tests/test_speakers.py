@@ -184,3 +184,63 @@ def test_a_second_source_with_session_wide_labels_is_still_recognised(tmp_path):
     ident.flush()
     assert _names(w, "feed2") == {"SPEAKER_03": "Alex"}
     ident.stop(); store.close()
+
+
+def _line(w, ident, sid, label_idx, person, t0, dur, seg, verify=True):
+    """A finished line: frames for its label, audio of `person` (who may not be the label's voice)."""
+    w.turns.append((t0, t0 + dur, person))
+    n = int(dur / 0.08) + 1
+    probs = np.zeros((n, 4), np.float32)
+    probs[:, label_idx] = 0.9
+    ident.on_diar(sid, DiarFrames(t0, 0.08, probs))
+    words = [Word(w=f"w{i}", t0=t0 + i * 0.5, t1=t0 + i * 0.5 + 0.45) for i in range(int(dur / 0.5))]
+    c = Commit(stream_id=sid, seg_id=seg, speaker=f"SPEAKER_{label_idx + 1:02d}", speaker_conf=0.9,
+               text=" ".join(x.w for x in words), words=words, t0=words[0].t0, t1=words[-1].t1, final=True)
+    (ident.verify if verify else ident.on_commit)(c)
+
+
+def test_voice_check_rejects_a_line_whose_voice_is_another_labels(tmp_path):
+    """Two voices the diarizer mixes up: a line labelled SPEAKER_01 but spoken by SPEAKER_02's
+    person loses its label; lines of the right person keep it; lines too short to check, or of a
+    label without 6 s of known voice, pass on the word cut-off alone."""
+    from lcf.config import FusionCfg
+    w = World()
+    verdicts = []
+    store = ProfileStore(tmp_path / "v.db")
+    ident = SpeakerIdentifier(SpeakersCfg(), FakeEmbedder(), store, w.audio, w.events.append,
+                              on_verdict=lambda ev, ok, info: verdicts.append((ev.seg_id, ok, info)),
+                              vcfg=FusionCfg(voice_check="on"))
+    _line(w, ident, "s", 0, 1, 0.0, 4.0, "a")            # label 1 = person 1, not yet 6 s known
+    _line(w, ident, "s", 0, 1, 5.0, 4.0, "b")
+    _line(w, ident, "s", 1, 2, 10.0, 4.0, "c")           # label 2 = person 2
+    _line(w, ident, "s", 1, 2, 15.0, 4.0, "d")
+    _line(w, ident, "s", 0, 1, 20.0, 4.0, "e")           # person 1 under label 1: right
+    _line(w, ident, "s", 0, 2, 25.0, 4.0, "f")           # person 2 under label 1: wrong
+    _line(w, ident, "s", 0, 2, 30.0, 1.0, "g")           # wrong, but too short to check
+    ident.flush(final=True)
+    v = {seg: (ok, info) for seg, ok, info in verdicts}
+    assert v["a"][0] and not v["a"][1]["checked"]        # label not known for 6 s yet
+    assert v["e"][0] and v["e"][1]["checked"] and v["e"][1]["own"] > v["e"][1]["next"]
+    assert not v["f"][0] and v["f"][1]["checked"] and v["f"][1]["next"] > v["f"][1]["own"]
+    assert v["g"][0] and not v["g"][1]["checked"]        # judged by the word cut-off alone
+    assert ident.n_voice_rejected == 1
+    # the rejected line taught label 1 nothing: it still sounds like person 1
+    cl = ident.streams["s"].clusters["SPEAKER_01"]
+    assert float(np.dot(cl.centroid, FakeEmbedder().embed(np.full(SR, VOICES[1], np.float32)))) > 0.9
+    ident.stop(); store.close()
+
+
+def test_a_line_waiting_for_frames_is_still_decided_at_the_end(tmp_path):
+    w = World()
+    verdicts = []
+    store = ProfileStore(tmp_path / "v.db")
+    ident = SpeakerIdentifier(SpeakersCfg(), FakeEmbedder(), store, w.audio, w.events.append,
+                              on_verdict=lambda ev, ok, info: verdicts.append((ev.seg_id, ok)))
+    words = [Word(w="x", t0=1.0, t1=1.4)]
+    ident.verify(Commit(stream_id="s", seg_id="late", speaker="SPEAKER_01", speaker_conf=0.9, text="x",
+                        words=words, t0=1.0, t1=1.4, final=True))     # no diarizer frames ever arrive
+    ident.flush()
+    assert verdicts == []
+    ident.flush(final=True)
+    assert verdicts == [("late", True)]
+    ident.stop(); store.close()

@@ -59,6 +59,7 @@ class _Stream:
     clusters: dict[str, Cluster] = field(default_factory=dict)
     seg_done: dict[str, float] = field(default_factory=dict)   # seg_id -> words processed up to t1
     waiting: list = field(default_factory=list)                # commits the diarizer hasn't covered yet
+    verify_waiting: list = field(default_factory=list)         # lines to voice-check, waiting for frames
     # degraded_diarization (G2b round 2, amendment 4): from the first skip-ahead until the engine
     # reports the diarizer keeping up again; no automatic names meanwhile
     degraded: bool = False
@@ -75,8 +76,12 @@ def label_index(label: str) -> int | None:
 
 class SpeakerIdentifier:
     def __init__(self, cfg, embedder, store, get_audio, emit, max_speakers: int = 4,
-                 cpus: list[int] | None = None, labels=None) -> None:
+                 cpus: list[int] | None = None, labels=None, on_verdict=None, vcfg=None) -> None:
         self.cfg, self.emb, self.store = cfg, embedder, store
+        from lcf.config import FusionCfg
+        self.vcfg = vcfg or FusionCfg()          # voice-check settings ([fusion] voice_*)
+        self.on_verdict = on_verdict
+        self.n_voice_checked = self.n_voice_rejected = 0
         # labels -> the feed's diarizer index (fusion's SessionLabels: numbers are unique across
         # feeds, so SPEAKER_05 may be index 0 of a second feed). None: SPEAKER_0n = index n-1
         self.labels = labels
@@ -127,10 +132,11 @@ class SpeakerIdentifier:
             raise ValueError(done["error"])
         return done
 
-    def flush(self, timeout: float = 10.0) -> None:
-        """Wait until everything queued so far has been processed (tests, shutdown)."""
+    def flush(self, timeout: float = 10.0, final: bool = False) -> None:
+        """Wait until everything queued so far has been processed (tests, shutdown). final: the
+        streams have ended - lines still waiting for a voice check are decided now."""
         ev = threading.Event()
-        self._q.put(("sync", ev))
+        self._q.put(("sync", ev, final))
         ev.wait(timeout)
 
     def stop(self) -> None:
@@ -162,8 +168,12 @@ class SpeakerIdentifier:
                         st.waiting = [c for c in st.waiting if c.t1 > st.timeline.covered_until]
                         for c in ready:
                             self._commit(c)
+                    if st.verify_waiting:
+                        self._verify_ready(st)
                 elif kind == "commit":
                     self._commit(item[1])
+                elif kind == "verify":
+                    self._verify(item[1])
                 elif kind == "name":
                     _, sid, label, name, done, ev = item
                     try:
@@ -182,6 +192,8 @@ class SpeakerIdentifier:
                             if cl.strict:
                                 self._recover(item[1], cl)
                 elif kind == "drop":
+                    if item[1] in self.streams:
+                        self._verify_ready(self.streams[item[1]], everything=True)
                     st = self.streams.pop(item[1], None)
                     if st is not None:                    # kept briefly for reports (bench)
                         self.closed[item[1]] = st
@@ -189,6 +201,9 @@ class SpeakerIdentifier:
                             self.closed.pop(next(iter(self.closed)))
                     self.last.pop(item[1], None)
                 elif kind == "sync":
+                    if len(item) > 2 and item[2]:          # final flush: decide every waiting line
+                        for st in self.streams.values():
+                            self._verify_ready(st, everything=True)
                     item[1].set()
             except Exception:
                 log.exception("speaker identifier failed on %s", item[0])
@@ -228,34 +243,7 @@ class SpeakerIdentifier:
         idx = self._index(ev.stream_id, ev.speaker)
         if idx is None:
             return
-        # merge words into spans (small gaps inside a sentence), keep clean ones
-        spans, cur = [], [words[0].t0, words[0].t1]
-        for w in words[1:]:
-            if w.t0 - cur[1] <= 0.3:
-                cur[1] = w.t1
-            else:
-                spans.append(cur)
-                cur = [w.t0, w.t1]
-        spans.append(cur)
-        for t0, t1 in spans:
-            if t1 - t0 < self.cfg.min_piece_s:
-                self.rejects["too_short"] += 1
-                continue
-            sc, covered = st.timeline.scores(t0, t1)
-            if covered < 0.8 * (t1 - t0):
-                self.rejects["no_diar_frames"] += 1
-                continue
-            if idx >= sc.shape[0] or sc[idx] < 0.5:
-                self.rejects["speaker_not_clear"] += 1
-                continue
-            others = np.delete(sc, idx)
-            if others.size and others.max() >= self.cfg.clean_other_max:
-                self.rejects["overlap"] += 1
-                continue                                  # overlapped speech: never learn from it
-            audio = self.get_audio(ev.stream_id, t0, t1)
-            if audio is None or audio.size < int(self.cfg.min_piece_s * SR):
-                self.rejects["audio_gone"] += 1
-                continue
+        for audio in self._clean_pieces(st, ev.stream_id, words, idx):
             self.rejects["used"] += 1
             cl.pieces.append(audio)
             cl.pending_s += audio.size / SR
@@ -302,6 +290,89 @@ class SpeakerIdentifier:
         if self.labels is not None:
             return self.labels.index(sid, label)
         return label_index(label)
+
+    def _clean_pieces(self, st: _Stream, sid: str, words, idx: int, count: bool = True) -> list:
+        """Audio of the clean speech in these words: spans (small gaps inside a sentence merged)
+        where this label clearly talks and nobody else does (never learn from overlapped speech)."""
+        spans, cur = [], [words[0].t0, words[0].t1]
+        for w in words[1:]:
+            if w.t0 - cur[1] <= 0.3:
+                cur[1] = w.t1
+            else:
+                spans.append(cur)
+                cur = [w.t0, w.t1]
+        spans.append(cur)
+        out = []
+
+        def reject(why: str) -> None:
+            if count:
+                self.rejects[why] += 1
+        for t0, t1 in spans:
+            if t1 - t0 < self.cfg.min_piece_s:
+                reject("too_short")
+                continue
+            sc, covered = st.timeline.scores(t0, t1)
+            if covered < 0.8 * (t1 - t0):
+                reject("no_diar_frames")
+                continue
+            if idx >= sc.shape[0] or sc[idx] < 0.5:
+                reject("speaker_not_clear")
+                continue
+            others = np.delete(sc, idx)
+            if others.size and others.max() >= self.cfg.clean_other_max:
+                reject("overlap")
+                continue
+            audio = self.get_audio(sid, t0, t1)
+            if audio is None or audio.size < int(self.cfg.min_piece_s * SR):
+                reject("audio_gone")
+                continue
+            out.append(audio)
+        return out
+
+    # ---- voice check (sure-labels gate, switch b) ----------------------------------------------
+    def verify(self, ev: Commit) -> None:
+        """A finished labelled line: does its voice match its label's voice best? The answer goes
+        to `on_verdict(ev, ok, info)`; only lines that pass are learnt from."""
+        self._put(("verify", ev))
+
+    def _verify(self, ev: Commit, force: bool = False) -> None:
+        st = self._stream(ev.stream_id)
+        if ev.t1 > st.timeline.covered_until and not force:
+            st.verify_waiting.append(ev)                  # its diarizer frames haven't arrived yet
+            return
+        v = self.vcfg
+        info: dict = {"checked": False, "clean_s": 0.0}
+        ok = True
+        idx = self._index(ev.stream_id, ev.speaker)
+        words = [w for w in ev.words if not (st.versioned and w.t0 < st.cut)]
+        if idx is not None and words and not force:
+            pieces = self._clean_pieces(st, ev.stream_id, words, idx, count=False)
+            clean_s = sum(p.size for p in pieces) / SR
+            info["clean_s"] = round(clean_s, 2)
+            own = st.clusters.get(ev.speaker)
+            if clean_s >= v.voice_min_line_s and own is not None and own.centroid is not None \
+                    and own.clean_s >= v.voice_min_label_s:
+                e = self.emb.embed(np.concatenate(pieces)[-int(MAX_EMBED_S * SR):])
+                self.n_embeddings += 1
+                s_own = float(np.dot(own.centroid, e))
+                others = [float(np.dot(c.centroid, e)) for c in st.clusters.values()
+                          if c is not own and c.centroid is not None and c.clean_s >= v.voice_min_label_s]
+                s_next = max(others, default=-1.0)
+                ok = s_own >= v.voice_min and s_own - s_next >= v.voice_margin
+                info.update(checked=True, own=round(s_own, 3), next=round(s_next, 3), ok=ok)
+                self.n_voice_checked += 1
+                self.n_voice_rejected += int(not ok)
+        if ok:
+            self._commit(ev)                              # learn (and name) from lines that pass
+        if self.on_verdict is not None:
+            self.on_verdict(ev, ok, info)
+
+    def _verify_ready(self, st: _Stream, everything: bool = False) -> None:
+        ready = [c for c in st.verify_waiting if everything or c.t1 <= st.timeline.covered_until]
+        st.verify_waiting = [c for c in st.verify_waiting if c not in ready]
+        for c in ready:
+            # no frames will come (stream ended): judged by the word cut-off alone, unchecked
+            self._verify(c, force=everything and c.t1 > st.timeline.covered_until)
 
     def _withdraw(self, sid: str, t0: float = 0.0, t1: float = 0.0) -> None:
         st = self._stream(sid)

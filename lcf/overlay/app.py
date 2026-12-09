@@ -532,7 +532,9 @@ class CaptionBar(QLabel):
         rows = self.model.rows()
         parts = []
         for r in rows:
-            if r.kind == "line":
+            if r.kind == "line" and r.label == "SPEAKER_??":    # not sure who spoke: no label at all
+                parts.append(f"<div style='margin:2px 0'>{html.escape(r.text)}</div>")
+            elif r.kind == "line":
                 pill = (f"<span style='background:{r.color};color:white;font-weight:600;"
                         f"font-size:{int(fp * 0.62)}px'>&nbsp;{html.escape(short_speaker(r.speaker))}&nbsp;</span>")
                 parts.append(f"<div style='margin:2px 0'>{pill}&nbsp; {html.escape(r.text)}</div>")
@@ -574,7 +576,7 @@ class CaptionBar(QLabel):
         """Where each line's speaker pill is drawn (same layout as the label's own document)."""
         self._pills = []
         rows = getattr(self, "_row_kinds", [])
-        if not any(r is not None and r.kind == "line" and r.label for r in rows):
+        if not any(r is not None and r.kind == "line" and r.label and r.label != "SPEAKER_??" for r in rows):
             return
         fp = self.conf["font_px"]
         pad_l, pad_t = self.GRIP + 10, 10
@@ -589,7 +591,7 @@ class CaptionBar(QLabel):
         fm = QFontMetrics(pf)
         while block.isValid() and i < len(rows):
             r = rows[i]
-            if r is not None and r.kind == "line" and r.label:
+            if r is not None and r.kind == "line" and r.label and r.label != "SPEAKER_??":
                 br = lay.blockBoundingRect(block)
                 w = fm.horizontalAdvance(f"  {short_speaker(r.speaker)}  ") + 6
                 line_h = QFontMetrics(f).height()

@@ -118,6 +118,16 @@ class ResourceMonitor(threading.Thread):
         self._stop.set()
 
 
+UNKNOWN_SPEAKER = "SPEAKER_??"
+
+
+def _unlabelled(c, pending: bool = False):
+    """A copy of a caption line shown without a speaker (voice check: undecided, or failed)."""
+    words = [w.model_copy(update={"speaker": UNKNOWN_SPEAKER, "unsure": None if pending else True})
+             for w in c.words]
+    return c.model_copy(update={"speaker": UNKNOWN_SPEAKER, "words": words, "pending": True if pending else None})
+
+
 def rss_mb(pid: int | None = None) -> float:
     from lcf import platform
     return platform.rss_mb(pid)
@@ -350,10 +360,17 @@ class Engine:
         new = [self._make_stream(src) for src in sources]
         max_spk = max([getattr(st.diar, "max_speakers", 4) for st in new if st.diar is not None]
                       or [settings.diar.max_speakers])
+        self.speakers = None
+        self._fusion_cfg = settings.fusion
+        self._gate_shown: dict = {}                     # voice check: lines shown with a speaker
+        self._gate_relabelled: set = set()              # ...and lines relabelled before their check
         self.fusion = Fusion(settings.fusion, max_spk, self._to_sinks, self.clock.seconds)
         for st in new:                         # register streams up front with their timing mode
             self._register(st)
         self.speakers = self._build_speakers(settings, max_spk)
+        if settings.fusion.voice_check == "on" and self.speakers is None:
+            self.notices.append("voice check is on but the voice model is not available: "
+                                "speaker labels use the confidence cut-off only")
         self.vocabulary: list[str] = []                 # custom words (hotwords) for new utterances
         if settings.vocabulary.enabled:
             from lcf.asr import vocabulary as V
@@ -381,7 +398,8 @@ class Engine:
             return None
         return SpeakerIdentifier(settings.speakers, emb, store, self.audio_for,
                                  lambda ev: self._put(("names", ev)), max_spk, cpus=self.pins["other"],
-                                 labels=self.fusion.labels)
+                                 labels=self.fusion.labels, vcfg=settings.fusion,
+                                 on_verdict=lambda ev, ok, info: self._put(("verdict", ev, ok, info)))
 
     def audio_for(self, stream_id: str, t0: float, t1: float):
         """Audio of a stream between two session times, if still in its ring buffer."""
@@ -1211,11 +1229,50 @@ class Engine:
             self.notices.append(text)
 
     # ---- main loop -------------------------------------------------------------------------
+    @property
+    def voice_gate(self) -> bool:
+        """[fusion] voice_check is on and the voice model is loaded."""
+        return self.speakers is not None and self._fusion_cfg.voice_check == "on"
+
     def _to_sinks(self, ev) -> None:
-        if self.speakers is not None and getattr(ev, "type", "") == "commit":
-            st = self.streams.get(ev.stream_id)
+        kind = getattr(ev, "type", "")
+        if self.speakers is not None and kind in ("commit", "relabel"):
+            if kind == "relabel" and self.voice_gate:
+                return self._gate_relabel(ev)
+            st = self.streams.get(ev.stream_id) if kind == "commit" else None
             if st is not None and not st.local:
-                self.speakers.on_commit(ev)
+                if not self.voice_gate:
+                    self.speakers.on_commit(ev)
+                elif ev.speaker != UNKNOWN_SPEAKER:
+                    if not ev.final:                # undecided: shown without a speaker for now
+                        return self._emit_sinks(_unlabelled(ev, pending=True))
+                    self.speakers.verify(ev)        # decided when its voice has been checked
+                    return
+        self._emit_sinks(ev)
+
+    def _gate_relabel(self, ev) -> None:
+        """Voice check on: a line whose speaker changed after it was checked loses its label (its
+        check was for the old speaker)."""
+        for sid in ev.seg_ids:
+            self._gate_relabelled.add(sid)
+            c = self._gate_shown.pop(sid, None)
+            if c is not None:
+                out = _unlabelled(c)
+                out.t_emit = round(self.clock.seconds(), 4)
+                self._emit_sinks(out)
+
+    def _on_verdict(self, ev, ok: bool, info: dict) -> None:
+        if ok and ev.seg_id not in self._gate_relabelled:
+            out = ev.model_copy(update={"voice": info})
+            self._gate_shown[ev.seg_id] = out
+            while len(self._gate_shown) > 500:
+                self._gate_shown.pop(next(iter(self._gate_shown)))
+        else:
+            out = _unlabelled(ev).model_copy(update={"voice": info})
+        out.t_emit = round(self.clock.seconds(), 4)
+        self._emit_sinks(out)
+
+    def _emit_sinks(self, ev) -> None:
         for s in self.sinks:
             try:
                 s.emit(ev)
@@ -1343,6 +1400,8 @@ class Engine:
                     self._behind_warning(st, now)
         elif kind == "diar_cover":
             self.fusion.on_cover(item[1], item[2])
+        elif kind == "verdict":
+            self._on_verdict(*item[1:])
         elif kind == "names":
             if not item[1].t_emit:                  # when the names changed (reports, exports)
                 item[1].t_emit = round(self.clock.seconds(), 4)
@@ -1389,8 +1448,8 @@ class Engine:
             self._to_sinks(self.status(st))
         self.monitor.stop()
         if self.speakers is not None:
-            self.speakers.flush(5.0)
-            while True:                                # names decided during the final flush
+            self.speakers.flush(30.0, final=True)
+            while True:                                # names / voice checks decided during the final flush
                 try:
                     self._handle(self._events.get_nowait())
                 except queue.Empty:

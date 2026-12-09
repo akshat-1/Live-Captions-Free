@@ -91,3 +91,41 @@ def test_scoring_counts_unsure_words_as_unlabelled():
     lines, _ = run([(0, 3.2, {0: 0.6, 1: 0.5})], SPEC)
     fw = M.final_words(lines)
     assert all(w.speaker == "SPEAKER_??" for w in fw)
+
+
+def test_voice_check_shows_lines_without_a_speaker_until_decided():
+    """Engine routing with [fusion] voice_check = on: growing lines go out without a speaker
+    (pending), a finished line goes to the check, and only the verdict shows (or withholds) the
+    speaker - never a speaker first and then taken away."""
+    from types import SimpleNamespace
+    from lcf.engine import Engine
+    from lcf.events import Relabel, Word
+    sent, checked = [], []
+
+    class E:                                              # the engine's routing methods only
+        _to_sinks, _gate_relabel, _on_verdict = Engine._to_sinks, Engine._gate_relabel, Engine._on_verdict
+        voice_gate = True
+        streams = {"app": SimpleNamespace(local=False)}
+        speakers = SimpleNamespace(verify=checked.append, on_commit=lambda ev: None)
+        clock = SimpleNamespace(seconds=lambda: 9.0)
+        _gate_shown: dict = {}
+        _gate_relabelled: set = set()
+
+        def _emit_sinks(self, ev):
+            sent.append(ev)
+    e = E()
+    words = [Word(w="hi", t0=0, t1=0.4, speaker="SPEAKER_01")]
+    c = Commit(stream_id="app", seg_id="a", speaker="SPEAKER_01", speaker_conf=0.9, text="hi",
+               words=words, t0=0, t1=0.4)
+    e._to_sinks(c)                                        # still growing
+    assert sent[-1].speaker == "SPEAKER_??" and sent[-1].pending and not checked
+    e._to_sinks(c.model_copy(update={"final": True}))     # finished: checked, nothing shown yet
+    assert len(sent) == 1 and checked[-1].seg_id == "a"
+    e._on_verdict(checked[-1], True, {"checked": True, "ok": True})
+    assert sent[-1].speaker == "SPEAKER_01" and sent[-1].voice["ok"]
+    e._to_sinks(Relabel(seg_ids=["a"], old_speaker="SPEAKER_01", new_speaker="SPEAKER_02"))
+    assert sent[-1].speaker == "SPEAKER_??" and sent[-1].words[0].unsure   # its check was for SPEAKER_01
+    b = c.model_copy(update={"seg_id": "b", "final": True})
+    e._to_sinks(b)
+    e._on_verdict(checked[-1], False, {"checked": True, "ok": False})
+    assert sent[-1].seg_id == "b" and sent[-1].speaker == "SPEAKER_??" and sent[-1].words[0].unsure

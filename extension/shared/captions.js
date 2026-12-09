@@ -103,10 +103,14 @@
       const d = document.createElement("div");
       d.className = "row";
       if (r.k === "line") {
-        const p = document.createElement("span");
-        const shown = (names.get(r.stream) || {})[r.speaker] || r.speaker;
-        p.className = "pill"; p.style.background = color(r.speaker); p.textContent = nice(shown);
-        d.append(p, document.createTextNode(clip(r.text)));
+        if (r.speaker === "SPEAKER_??") {        // not sure who spoke: no label at all
+          d.append(document.createTextNode(clip(r.text)));
+        } else {
+          const p = document.createElement("span");
+          const shown = (names.get(r.stream) || {})[r.speaker] || r.speaker;
+          p.className = "pill"; p.style.background = color(r.speaker); p.textContent = nice(shown);
+          d.append(p, document.createTextNode(clip(r.text)));
+        }
       } else if (r.k === "live") {
         d.className = "row live"; d.textContent = clip(r.text);
       } else {

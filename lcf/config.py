@@ -107,6 +107,14 @@ class FusionCfg(BaseModel):
     # speaker holds at least this share of the speaker evidence during the word; other words, and
     # lines containing them, are shown without a speaker. 0 = off (every word gets the best speaker).
     sure_share: float = 0.0
+    # Voice check (sure-labels gate, switch b): when a line ends, its voice fingerprint must match its
+    # own label's voice best (>= voice_min, voice_margin ahead of every other label) or the line is
+    # shown without a speaker. Lines are shown without a speaker until they end. on | off
+    voice_check: str = "off"
+    voice_min: float = 0.5
+    voice_margin: float = 0.05
+    voice_min_line_s: float = 1.5     # clean speech in the line needed to check it
+    voice_min_label_s: float = 6.0    # sure speech a label needs before it can confirm lines
 
 
 class EngineCfg(BaseModel):

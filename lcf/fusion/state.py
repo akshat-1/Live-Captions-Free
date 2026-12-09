@@ -468,7 +468,7 @@ class FusionStream:
         if self.cur is None:
             return
         if self.cur.words:
-            self._emit_commit(self.cur)
+            self._emit_commit(self.cur, force=True, final=True)
             self.cur.closed = True
             self.recent.append(self.cur)
         self.cur = None
@@ -518,7 +518,7 @@ class FusionStream:
                     self.emit(Relabel(seg_ids=[seg.seg_id], old_speaker=old, new_speaker=majority))
 
     # ---- output -------------------------------------------------------------------------
-    def _emit_commit(self, seg: _Segment, force: bool = False) -> None:
+    def _emit_commit(self, seg: _Segment, force: bool = False, final: bool = False) -> None:
         if len(seg.words) == seg.n_emitted and seg.speaker_emitted == seg.speaker and not force:
             return
         if seg.speaker != UNKNOWN and self._sure_cut > 0 and \
@@ -545,6 +545,7 @@ class FusionStream:
                         share=self._word_share(p, seg.speaker),
                         unsure=(p.unsure or None) if sure_on else None) for p in seg.words],
             t0=round(seg.t0, 3), t1=round(seg.t1, 3), utt_id=seg.words[-1].pw.utt_id,
+            final=True if final else None,
         ))
 
     def _word_share(self, p: _Placed, spk: str) -> float | None:

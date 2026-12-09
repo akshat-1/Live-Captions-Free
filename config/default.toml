@@ -101,6 +101,13 @@ adaptive_wait = "off"           # auto = on when the diarizer runs on the CPU | 
 # Label a speaker only when sure: a word keeps its speaker only if that speaker holds at least this
 # share of the speaker evidence during it; unsure lines show no speaker. 0 = off.
 sure_share = 0.0
+# Voice check: a finished line keeps its speaker only if its voice matches that speaker's voice best
+# (lines are shown without a speaker until they end). off | on
+voice_check = "off"
+voice_min = 0.5
+voice_margin = 0.05
+voice_min_line_s = 1.5
+voice_min_label_s = 6.0
 
 [engine]
 pin_other_threads = "off"       # experimental: speech-model + speaker threads off the diarizer's cores
