@@ -1253,6 +1253,11 @@ class Engine:
                     x = self.audio_for(ev.stream_id, ev.t0, ev.t1)   # copied now: the buffer moves on
                     self.speakers.verify(ev, None if x is None else (ev.t0, x))
                     return
+                elif ev.final and self._fusion_cfg.new_voices == "on" \
+                        and self._fusion_cfg.new_voice_unlabelled == "on":
+                    # shown unlabelled now; may get a new-voice label when checked
+                    x = self.audio_for(ev.stream_id, ev.t0, ev.t1)
+                    self.speakers.verify(ev, None if x is None else (ev.t0, x))
         self._emit_sinks(ev)
 
     def _gate_relabel(self, ev) -> None:
@@ -1267,12 +1272,14 @@ class Engine:
                 self._emit_sinks(out)
 
     def _on_verdict(self, ev, ok: bool, info: dict) -> None:
+        if info.get("unlabelled") and not ok:
+            return                                      # already shown without a speaker
         if ok and ev.seg_id not in self._gate_relabelled:
             out = ev.model_copy(update={"voice": info})
             if info.get("new_label"):                  # a voice none of the diarizer's labels fit
                 lab = info["new_label"]
                 out = out.model_copy(update={"speaker": lab, "words": [
-                    w.model_copy(update={"speaker": lab}) for w in out.words]})
+                    w.model_copy(update={"speaker": lab, "unsure": None}) for w in out.words]})
             self._gate_shown[ev.seg_id] = out
             while len(self._gate_shown) > 500:
                 self._gate_shown.pop(next(iter(self._gate_shown)))

@@ -115,6 +115,8 @@ voice_doubt = "off"
 # second line of the same voice confirms it (the speaker model tracks only 4 voices). off | on
 new_voices = "off"
 new_voice_max = 0.35
+# ...and also look for new voices among lines left without a speaker. off | on
+new_voice_unlabelled = "off"
 
 [engine]
 pin_other_threads = "off"       # experimental: speech-model + speaker threads off the diarizer's cores

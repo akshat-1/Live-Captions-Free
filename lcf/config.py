@@ -122,6 +122,9 @@ class FusionCfg(BaseModel):
     # label of its own (a new number) once a second line of the same voice confirms it. on | off
     new_voices: str = "off"
     new_voice_max: float = 0.35
+    # (e) with new_voices: lines the cut-off left unlabelled are fingerprinted too (single-voice
+    # speech only) and may get a new-voice label - never one of the diarizer's numbers. on | off
+    new_voice_unlabelled: str = "off"
 
 
 class EngineCfg(BaseModel):

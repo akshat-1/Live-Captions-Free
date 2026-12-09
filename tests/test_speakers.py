@@ -283,3 +283,42 @@ def test_new_voice_gets_its_own_label_and_a_label_in_doubt_withholds_short_lines
         cl = ident.streams["s"].clusters[lab]
         assert float(np.dot(cl.centroid, FakeEmbedder().embed(np.full(SR, VOICES[person], np.float32)))) > 0.9
     ident.stop(); store.close()
+
+
+def test_new_voice_among_lines_the_cut_off_left_unlabelled(tmp_path):
+    """(e): a new person spread by the diarizer over two numbers (0.5 + 0.4, so the cut-off left
+    the lines unlabelled) gets a new label on the second line; a known person's unlabelled line,
+    and two people talking at once, never do."""
+    from lcf.config import FusionCfg
+    from lcf.fusion.aligner import SessionLabels
+    w = World()
+    verdicts = {}
+    store = ProfileStore(tmp_path / "v.db")
+    labels = SessionLabels()
+    for i in range(4):
+        labels.label("s", i)
+    ident = SpeakerIdentifier(SpeakersCfg(), FakeEmbedder(), store, w.audio, w.events.append, labels=labels,
+                              on_verdict=lambda ev, ok, info: verdicts.__setitem__(ev.seg_id, (ok, info)),
+                              vcfg=FusionCfg(voice_check="on", new_voices="on", new_voice_unlabelled="on"))
+    _line(w, ident, "s", 0, 1, 0.0, 4.0, "a")
+    _line(w, ident, "s", 0, 1, 5.0, 4.0, "b")
+    _line(w, ident, "s", 1, 2, 10.0, 4.0, "c")
+    _line(w, ident, "s", 1, 2, 15.0, 4.0, "d")
+
+    def unlabelled(person, t0, seg, probs_row):
+        w.turns.append((t0, t0 + 4.0, person))
+        probs = np.tile(np.array(probs_row, np.float32), (int(4.0 / 0.08) + 1, 1))
+        ident.on_diar("s", DiarFrames(t0, 0.08, probs))
+        words = [Word(w=f"w{i}", t0=t0 + i * 0.5, t1=t0 + i * 0.5 + 0.45, unsure=True) for i in range(8)]
+        ident.verify(Commit(stream_id="s", seg_id=seg, speaker="SPEAKER_??", speaker_conf=0.0, text="x",
+                            words=words, t0=words[0].t0, t1=words[-1].t1, final=True))
+    unlabelled(3, 20.0, "u1", [0.5, 0.4, 0, 0])           # new person, spread: candidate
+    unlabelled(3, 25.0, "u2", [0.4, 0.5, 0, 0])           # same voice: confirmed
+    unlabelled(1, 30.0, "u3", [0.5, 0.4, 0, 0])           # known person: stays unlabelled
+    unlabelled(9, 35.0, "u4", [0.9, 0.9, 0, 0])           # two at once: not single-voice speech
+    ident.flush(final=True)
+    assert verdicts["u1"][0] is False and verdicts["u1"][1]["new_voice"]
+    assert verdicts["u2"][0] is True and verdicts["u2"][1]["new_label"] == "SPEAKER_05"
+    assert verdicts["u3"][0] is False and verdicts["u3"][1]["checked"] and not verdicts["u3"][1].get("new_voice")
+    assert verdicts["u4"][0] is False and not verdicts["u4"][1]["checked"]
+    ident.stop(); store.close()

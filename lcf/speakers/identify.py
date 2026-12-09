@@ -31,6 +31,7 @@ from lcf.fusion.aligner import SpeakerTimeline, speaker_label
 log = logging.getLogger(__name__)
 SR = 16000
 MAX_EMBED_S = 12.0
+UNKNOWN = "SPEAKER_??"                      # a line shown without a speaker
 
 
 @dataclass
@@ -307,14 +308,7 @@ class SpeakerIdentifier:
                       get_audio=None) -> list:
         """Audio of the clean speech in these words: spans (small gaps inside a sentence merged)
         where this label clearly talks and nobody else does (never learn from overlapped speech)."""
-        spans, cur = [], [words[0].t0, words[0].t1]
-        for w in words[1:]:
-            if w.t0 - cur[1] <= 0.3:
-                cur[1] = w.t1
-            else:
-                spans.append(cur)
-                cur = [w.t0, w.t1]
-        spans.append(cur)
+        spans = self._spans(words)
         out = []
 
         def reject(why: str) -> None:
@@ -363,6 +357,8 @@ class SpeakerIdentifier:
             def get_audio(_sid, t0, t1, a0=a0, x=x):
                 i, j = int(round((t0 - a0) * SR)), int(round((t1 - a0) * SR))
                 return x[i:j] if 0 <= i < j <= x.size + int(0.05 * SR) else None
+        if ev.speaker == UNKNOWN:
+            return self._verify_unlabelled(st, ev, get_audio, force)
         v = self.vcfg
         info: dict = {"checked": False, "clean_s": 0.0}
         ok = True
@@ -403,6 +399,52 @@ class SpeakerIdentifier:
             self._commit(ev, get_audio=get_audio)         # learn (and name) from lines that pass
         if self.on_verdict is not None:
             self.on_verdict(ev, ok, info)
+
+    def _verify_unlabelled(self, st: _Stream, ev: Commit, get_audio, force: bool) -> None:
+        """(e) A line the cut-off left unlabelled: a new voice? Fingerprints single-voice speech
+        (diarizer activity summed over its numbers <= 1.3, largest >= 0.4: one person, possibly
+        spread over two numbers). Only ever gives a new-voice label."""
+        v = self.vcfg
+        info: dict = {"checked": False, "clean_s": 0.0, "unlabelled": True}
+        lab = None
+        known = [c for c in st.clusters.values() if c.centroid is not None]
+        words = [w for w in ev.words if not (st.versioned and w.t0 < st.cut)]
+        if not force and words and sum(c.clean_s >= v.voice_min_label_s for c in known) >= 2:
+            pieces = []
+            for t0, t1 in self._spans(words):
+                if t1 - t0 < self.cfg.min_piece_s:
+                    continue
+                sc, covered = st.timeline.scores(t0, t1)
+                if covered < 0.8 * (t1 - t0) or sc.sum() > 1.3 or sc.max() < 0.4:
+                    continue
+                x = (get_audio or self.get_audio)(ev.stream_id, t0, t1)
+                if x is not None and x.size >= int(self.cfg.min_piece_s * SR):
+                    pieces.append(x)
+            clean_s = sum(p.size for p in pieces) / SR
+            info["clean_s"] = round(clean_s, 2)
+            if clean_s >= v.voice_min_line_s:
+                e = self.emb.embed(np.concatenate(pieces)[-int(MAX_EMBED_S * SR):])
+                self.n_embeddings += 1
+                best = max(float(np.dot(c.centroid, e)) for c in known)
+                info.update(checked=True, next=round(best, 3))
+                if best < v.new_voice_max:
+                    lab = self._new_voice(st, ev.stream_id, e)
+                    info.update(new_voice=True, new_label=lab)
+        if self.on_verdict is not None:
+            self.on_verdict(ev, lab is not None, info)
+
+    @staticmethod
+    def _spans(words) -> list:
+        """Words merged into spans (gaps up to 0.3 s inside a sentence)."""
+        spans, cur = [], [words[0].t0, words[0].t1]
+        for w in words[1:]:
+            if w.t0 - cur[1] <= 0.3:
+                cur[1] = w.t1
+            else:
+                spans.append(cur)
+                cur = [w.t0, w.t1]
+        spans.append(cur)
+        return spans
 
     def _new_voice(self, st: _Stream, sid: str, e: np.ndarray) -> str | None:
         """A line unlike every label voice: its own label if it matches a confirmed new voice
