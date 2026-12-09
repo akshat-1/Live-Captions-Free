@@ -1,0 +1,538 @@
+{
+ "relay-test-baseline": {
+  "set": "relay-test",
+  "variant": "baseline",
+  "cut": null,
+  "profile": "gpu",
+  "speed": "max",
+  "commit": "da77b9f",
+  "started": "2026-12-09 13:22:37",
+  "totals": {
+   "scored": 5319,
+   "labelled": 5319,
+   "wrong": 1886,
+   "unlabelled": 0,
+   "wrong_pct": 35.458,
+   "unlabelled_pct": 0.0
+  },
+  "offline_totals": {
+   "0.6": {
+    "scored": 5319,
+    "labelled": 4136,
+    "wrong": 988,
+    "unlabelled": 1183,
+    "wrong_pct": 23.888,
+    "unlabelled_pct": 22.24
+   },
+   "0.7": {
+    "scored": 5319,
+    "labelled": 3974,
+    "wrong": 910,
+    "unlabelled": 1345,
+    "wrong_pct": 22.899,
+    "unlabelled_pct": 25.29
+   },
+   "0.8": {
+    "scored": 5319,
+    "labelled": 3760,
+    "wrong": 811,
+    "unlabelled": 1559,
+    "wrong_pct": 21.569,
+    "unlabelled_pct": 29.31
+   },
+   "0.85": {
+    "scored": 5319,
+    "labelled": 3336,
+    "wrong": 534,
+    "unlabelled": 1983,
+    "wrong_pct": 16.007,
+    "unlabelled_pct": 37.28
+   },
+   "0.9": {
+    "scored": 5319,
+    "labelled": 2836,
+    "wrong": 101,
+    "unlabelled": 2483,
+    "wrong_pct": 3.561,
+    "unlabelled_pct": 46.68
+   },
+   "0.95": {
+    "scored": 5319,
+    "labelled": 2571,
+    "wrong": 14,
+    "unlabelled": 2748,
+    "wrong_pct": 0.545,
+    "unlabelled_pct": 51.66
+   }
+  },
+  "items": {
+   "EN2002c+IS1009c": {
+    "scored": 2767,
+    "labelled": 2767,
+    "wrong": 972,
+    "unlabelled": 0,
+    "wrong_pct": 35.128,
+    "unlabelled_pct": 0.0,
+    "hyp_speakers": 4,
+    "ref_speakers": 7,
+    "errors": [],
+    "wall_s": 233.8,
+    "peak_vram_mb": 2048.0
+   },
+   "ES2004c+TS3003c": {
+    "scored": 2552,
+    "labelled": 2552,
+    "wrong": 914,
+    "unlabelled": 0,
+    "wrong_pct": 35.815,
+    "unlabelled_pct": 0.0,
+    "hyp_speakers": 4,
+    "ref_speakers": 8,
+    "errors": [],
+    "wall_s": 234.1,
+    "peak_vram_mb": 3942.0
+   }
+  }
+ },
+ "relay-tune-baseline": {
+  "set": "relay-tune",
+  "variant": "baseline",
+  "cut": null,
+  "profile": "gpu",
+  "speed": "max",
+  "commit": "da77b9f",
+  "started": "2026-12-09 12:12:00",
+  "totals": {
+   "scored": 3930,
+   "labelled": 3930,
+   "wrong": 1011,
+   "unlabelled": 0,
+   "wrong_pct": 25.725,
+   "unlabelled_pct": 0.0
+  },
+  "offline_totals": {
+   "0.6": {
+    "scored": 3930,
+    "labelled": 3105,
+    "wrong": 497,
+    "unlabelled": 825,
+    "wrong_pct": 16.006,
+    "unlabelled_pct": 20.99
+   },
+   "0.7": {
+    "scored": 3930,
+    "labelled": 2913,
+    "wrong": 419,
+    "unlabelled": 1017,
+    "wrong_pct": 14.384,
+    "unlabelled_pct": 25.88
+   },
+   "0.8": {
+    "scored": 3930,
+    "labelled": 2743,
+    "wrong": 351,
+    "unlabelled": 1187,
+    "wrong_pct": 12.796,
+    "unlabelled_pct": 30.2
+   },
+   "0.85": {
+    "scored": 3930,
+    "labelled": 2563,
+    "wrong": 307,
+    "unlabelled": 1367,
+    "wrong_pct": 11.978,
+    "unlabelled_pct": 34.78
+   },
+   "0.9": {
+    "scored": 3930,
+    "labelled": 2315,
+    "wrong": 166,
+    "unlabelled": 1615,
+    "wrong_pct": 7.171,
+    "unlabelled_pct": 41.09
+   },
+   "0.95": {
+    "scored": 3930,
+    "labelled": 1605,
+    "wrong": 15,
+    "unlabelled": 2325,
+    "wrong_pct": 0.935,
+    "unlabelled_pct": 59.16
+   }
+  },
+  "items": {
+   "EN2002a+IS1009a": {
+    "scored": 2163,
+    "labelled": 2163,
+    "wrong": 819,
+    "unlabelled": 0,
+    "wrong_pct": 37.864,
+    "unlabelled_pct": 0.0,
+    "hyp_speakers": 4,
+    "ref_speakers": 8,
+    "errors": [],
+    "wall_s": 264.2,
+    "peak_vram_mb": 2048.0
+   },
+   "ES2004a+TS3003a": {
+    "scored": 1767,
+    "labelled": 1767,
+    "wrong": 192,
+    "unlabelled": 0,
+    "wrong_pct": 10.866,
+    "unlabelled_pct": 0.0,
+    "hyp_speakers": 4,
+    "ref_speakers": 8,
+    "errors": [],
+    "wall_s": 231.7,
+    "peak_vram_mb": 2048.0
+   }
+  }
+ },
+ "test-baseline": {
+  "set": "test",
+  "variant": "baseline",
+  "cut": null,
+  "profile": "gpu",
+  "speed": "max",
+  "commit": "da77b9f",
+  "started": "2026-12-09 12:20:16",
+  "totals": {
+   "scored": 34603,
+   "labelled": 34603,
+   "wrong": 3159,
+   "unlabelled": 0,
+   "wrong_pct": 9.129,
+   "unlabelled_pct": 0.0
+  },
+  "offline_totals": {
+   "0.6": {
+    "scored": 34603,
+    "labelled": 32898,
+    "wrong": 2342,
+    "unlabelled": 1705,
+    "wrong_pct": 7.119,
+    "unlabelled_pct": 4.93
+   },
+   "0.7": {
+    "scored": 34603,
+    "labelled": 31911,
+    "wrong": 1839,
+    "unlabelled": 2692,
+    "wrong_pct": 5.763,
+    "unlabelled_pct": 7.78
+   },
+   "0.8": {
+    "scored": 34603,
+    "labelled": 30790,
+    "wrong": 1395,
+    "unlabelled": 3813,
+    "wrong_pct": 4.531,
+    "unlabelled_pct": 11.02
+   },
+   "0.85": {
+    "scored": 34603,
+    "labelled": 29919,
+    "wrong": 1100,
+    "unlabelled": 4684,
+    "wrong_pct": 3.677,
+    "unlabelled_pct": 13.54
+   },
+   "0.9": {
+    "scored": 34603,
+    "labelled": 28098,
+    "wrong": 788,
+    "unlabelled": 6505,
+    "wrong_pct": 2.804,
+    "unlabelled_pct": 18.8
+   },
+   "0.95": {
+    "scored": 34603,
+    "labelled": 22565,
+    "wrong": 522,
+    "unlabelled": 12038,
+    "wrong_pct": 2.313,
+    "unlabelled_pct": 34.79
+   }
+  },
+  "items": {
+   "EN2002c": {
+    "scored": 6463,
+    "labelled": 6463,
+    "wrong": 685,
+    "unlabelled": 0,
+    "wrong_pct": 10.599,
+    "unlabelled_pct": 0.0,
+    "hyp_speakers": 4,
+    "ref_speakers": 3,
+    "errors": [],
+    "wall_s": 609.8,
+    "peak_vram_mb": 2048.0
+   },
+   "EN2002d": {
+    "scored": 4071,
+    "labelled": 4071,
+    "wrong": 56,
+    "unlabelled": 0,
+    "wrong_pct": 1.376,
+    "unlabelled_pct": 0.0,
+    "hyp_speakers": 4,
+    "ref_speakers": 4,
+    "errors": [],
+    "wall_s": 457.3,
+    "peak_vram_mb": 2048.0
+   },
+   "ES2004c": {
+    "scored": 5296,
+    "labelled": 5296,
+    "wrong": 21,
+    "unlabelled": 0,
+    "wrong_pct": 0.397,
+    "unlabelled_pct": 0.0,
+    "hyp_speakers": 4,
+    "ref_speakers": 4,
+    "errors": [],
+    "wall_s": 480.2,
+    "peak_vram_mb": 2048.0
+   },
+   "ES2004d": {
+    "scored": 3907,
+    "labelled": 3907,
+    "wrong": 284,
+    "unlabelled": 0,
+    "wrong_pct": 7.269,
+    "unlabelled_pct": 0.0,
+    "hyp_speakers": 4,
+    "ref_speakers": 4,
+    "errors": [],
+    "wall_s": 438.5,
+    "peak_vram_mb": 3942.0
+   },
+   "IS1009c": {
+    "scored": 3735,
+    "labelled": 3735,
+    "wrong": 1197,
+    "unlabelled": 0,
+    "wrong_pct": 32.048,
+    "unlabelled_pct": 0.0,
+    "hyp_speakers": 4,
+    "ref_speakers": 4,
+    "errors": [],
+    "wall_s": 361.5,
+    "peak_vram_mb": 3942.0
+   },
+   "IS1009d": {
+    "scored": 3539,
+    "labelled": 3539,
+    "wrong": 242,
+    "unlabelled": 0,
+    "wrong_pct": 6.838,
+    "unlabelled_pct": 0.0,
+    "hyp_speakers": 4,
+    "ref_speakers": 4,
+    "errors": [],
+    "wall_s": 445.9,
+    "peak_vram_mb": 2078.0
+   },
+   "TS3003c": {
+    "scored": 3836,
+    "labelled": 3836,
+    "wrong": 528,
+    "unlabelled": 0,
+    "wrong_pct": 13.764,
+    "unlabelled_pct": 0.0,
+    "hyp_speakers": 4,
+    "ref_speakers": 4,
+    "errors": [],
+    "wall_s": 462.4,
+    "peak_vram_mb": 3942.0
+   },
+   "TS3003d": {
+    "scored": 3756,
+    "labelled": 3756,
+    "wrong": 146,
+    "unlabelled": 0,
+    "wrong_pct": 3.887,
+    "unlabelled_pct": 0.0,
+    "hyp_speakers": 4,
+    "ref_speakers": 4,
+    "errors": [],
+    "wall_s": 483.9,
+    "peak_vram_mb": 3942.0
+   }
+  }
+ },
+ "tune-baseline": {
+  "set": "tune",
+  "variant": "baseline",
+  "cut": null,
+  "profile": "gpu",
+  "speed": "max",
+  "commit": "da77b9f",
+  "started": "2026-12-09 11:17:28",
+  "totals": {
+   "scored": 26388,
+   "labelled": 26388,
+   "wrong": 729,
+   "unlabelled": 0,
+   "wrong_pct": 2.763,
+   "unlabelled_pct": 0.0
+  },
+  "offline_totals": {
+   "0.6": {
+    "scored": 26388,
+    "labelled": 25731,
+    "wrong": 454,
+    "unlabelled": 657,
+    "wrong_pct": 1.764,
+    "unlabelled_pct": 2.49
+   },
+   "0.7": {
+    "scored": 26388,
+    "labelled": 25258,
+    "wrong": 329,
+    "unlabelled": 1130,
+    "wrong_pct": 1.303,
+    "unlabelled_pct": 4.28
+   },
+   "0.8": {
+    "scored": 26388,
+    "labelled": 24701,
+    "wrong": 187,
+    "unlabelled": 1687,
+    "wrong_pct": 0.757,
+    "unlabelled_pct": 6.39
+   },
+   "0.85": {
+    "scored": 26388,
+    "labelled": 24400,
+    "wrong": 138,
+    "unlabelled": 1988,
+    "wrong_pct": 0.566,
+    "unlabelled_pct": 7.53
+   },
+   "0.9": {
+    "scored": 26388,
+    "labelled": 23878,
+    "wrong": 104,
+    "unlabelled": 2510,
+    "wrong_pct": 0.436,
+    "unlabelled_pct": 9.51
+   },
+   "0.95": {
+    "scored": 26388,
+    "labelled": 20402,
+    "wrong": 70,
+    "unlabelled": 5986,
+    "wrong_pct": 0.343,
+    "unlabelled_pct": 22.68
+   }
+  },
+  "items": {
+   "EN2002a": {
+    "scored": 3899,
+    "labelled": 3899,
+    "wrong": 78,
+    "unlabelled": 0,
+    "wrong_pct": 2.001,
+    "unlabelled_pct": 0.0,
+    "hyp_speakers": 4,
+    "ref_speakers": 4,
+    "errors": [],
+    "wall_s": 532.0,
+    "peak_vram_mb": 2048.0
+   },
+   "EN2002b": {
+    "scored": 3356,
+    "labelled": 3356,
+    "wrong": 40,
+    "unlabelled": 0,
+    "wrong_pct": 1.192,
+    "unlabelled_pct": 0.0,
+    "hyp_speakers": 4,
+    "ref_speakers": 4,
+    "errors": [],
+    "wall_s": 459.2,
+    "peak_vram_mb": 3942.0
+   },
+   "ES2004a": {
+    "scored": 1815,
+    "labelled": 1815,
+    "wrong": 15,
+    "unlabelled": 0,
+    "wrong_pct": 0.826,
+    "unlabelled_pct": 0.0,
+    "hyp_speakers": 4,
+    "ref_speakers": 4,
+    "errors": [],
+    "wall_s": 246.8,
+    "peak_vram_mb": 3942.0
+   },
+   "ES2004b": {
+    "scored": 5258,
+    "labelled": 5258,
+    "wrong": 290,
+    "unlabelled": 0,
+    "wrong_pct": 5.515,
+    "unlabelled_pct": 0.0,
+    "hyp_speakers": 4,
+    "ref_speakers": 4,
+    "errors": [],
+    "wall_s": 573.6,
+    "peak_vram_mb": 2078.0
+   },
+   "IS1009a": {
+    "scored": 1383,
+    "labelled": 1383,
+    "wrong": 190,
+    "unlabelled": 0,
+    "wrong_pct": 13.738,
+    "unlabelled_pct": 0.0,
+    "hyp_speakers": 4,
+    "ref_speakers": 4,
+    "errors": [],
+    "wall_s": 188.6,
+    "peak_vram_mb": 3942.0
+   },
+   "IS1009b": {
+    "scored": 4691,
+    "labelled": 4691,
+    "wrong": 62,
+    "unlabelled": 0,
+    "wrong_pct": 1.322,
+    "unlabelled_pct": 0.0,
+    "hyp_speakers": 4,
+    "ref_speakers": 4,
+    "errors": [],
+    "wall_s": 489.4,
+    "peak_vram_mb": 3942.0
+   },
+   "TS3003a": {
+    "scored": 2004,
+    "labelled": 2004,
+    "wrong": 33,
+    "unlabelled": 0,
+    "wrong_pct": 1.647,
+    "unlabelled_pct": 0.0,
+    "hyp_speakers": 4,
+    "ref_speakers": 4,
+    "errors": [],
+    "wall_s": 332.0,
+    "peak_vram_mb": 2078.0
+   },
+   "TS3003b": {
+    "scored": 3982,
+    "labelled": 3982,
+    "wrong": 21,
+    "unlabelled": 0,
+    "wrong_pct": 0.527,
+    "unlabelled_pct": 0.0,
+    "hyp_speakers": 4,
+    "ref_speakers": 4,
+    "errors": [],
+    "wall_s": 448.8,
+    "peak_vram_mb": 3942.0
+   }
+  }
+ }
+}
