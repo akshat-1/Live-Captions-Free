@@ -164,3 +164,31 @@ half with ≤ 0.4 % wrong on both tuning sets).
 **Pass marks:** the table above, unchanged. Option 1's own aim, reported as met or missed:
 **relays (test) unlabelled ≤ 25 %** with the wrong rate still ≤ 0.5 %. Also reported per relay
 and meeting: number of labels shown, and words under a new-voice label.
+
+## Amendment 3 (2026-12-09, after the amendment 2 relay runs, before any code for it)
+
+**Amendment 2 results** (tuning relays, real runs, `reports/sure/summary.md`): (c) cuts the relay
+wrong rate from 2.3 % to 0.9–1.1 %; (c)+(d) lowers unlabelled from 44 % to 36–44 %. No setting
+reaches ≤ 0.4 %. Breakdown (EN2002a→IS1009a, cut-off 0.8, (c)+(d) 0.4): of 1,035 unlabelled words
+in the last 10 minutes, 801 are on lines the cut-off (a) had already unlabelled — a new person is
+spread by the diarizer over two of its numbers — so they never reach the voice check, and only 2
+of 4 new people got a label. Wrong words: 15 on short lines of a label not yet in doubt, 9 on
+checked lines.
+
+**(e) New voices among unlabelled lines — `[fusion] new_voice_unlabelled = on|off`** (needs (d)).
+A finished line that (a) left unlabelled is also fingerprinted when it has ≥ `voice_min_line_s`
+(1.5 s) of *single-voice* speech: spans where the diarizer's total activity (summed over its
+numbers) is ≤ 1.3 and its largest number ≥ 0.4 (one person, possibly spread over two numbers;
+two people talking at once sum near 2). This needs at least 2 label voices with ≥ 6 s of speech.
+It is compared with every label voice that exists and with the new voices. If the closest label
+voice is below `new_voice_max` it goes through (d) (candidate, then its own label); otherwise it
+stays unlabelled. It never receives one of the diarizer's numbers and teaches no diarizer label.
+
+**Runs:** tuning relays with (a) 0.8 and 0.85, (b) 0.6/0.1, (c), (d) `new_voice_max` 0.4, with and
+without (e); then the AMI tuning half for the best setting (a false new label on a 4-person
+meeting counts as wrong words there). Selection rule and pass marks unchanged.
+
+*Note:* this amendment was first committed as 467224e at 21:12; the machine rebooted a minute
+later and that commit's objects were left empty. The branch was reset to b7d01db and the
+amendment committed again, with the same text plus the "at least 2 label voices" detail, before
+any (e) code was committed or run.
