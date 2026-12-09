@@ -122,3 +122,45 @@ Details the text above left open, fixed before the first run:
   must reach ≤ 0.4 % there too. Words of lines changed by a later relabel count as unlabelled in
   the offline re-scoring (their recorded share belongs to the old speaker).
 * The scorer reproduces the published ES2004a gpu result (18 wrong of 1,816 words = 0.991 %).
+
+## Amendment 2 (2026-12-09, after the tuning runs, before any code for it) — new voices
+
+**Where tuning stands** (`reports/sure/summary.md`): on the AMI tuning half, (a)+(b) reaches
+0.30 % wrong at 8 % unlabelled (re-scored, cut-off 0.85). On the tuning relays, real runs of
+(a) 0.85 + (b) at three voice settings gave 2.3–4.9 % wrong with 41–48 % unlabelled.
+*Correction to the report of that day:* the 25 % stop rule applies to the AMI test half; relay
+unlabelled share is only reported (table above). The re-scoring shows cut-off 0.95 reaching
+≤ 0.4 % on both tuning sets (about 23 % / 60 % unlabelled), but the baseline re-scoring of the
+test half at 0.95 is 2.3 % wrong, so that route was not taken. The user chose to fix the cause
+("option 1").
+
+**What the relay errors are** (EN2002a→IS1009a, (a) 0.85 + (b) 0.6/0.1): first 10 minutes,
+971 words right, 2 wrong, 109 unlabelled; last 10 minutes (4 new people), 46 wrong, 1,035
+unlabelled. All 46 wrong words are on lines too short to voice-check (< 1.5 s clean speech).
+Voice similarity of checked lines to the closest known label voice: known people 0.63–0.87
+(10th–90th percentile), new people 0.00–0.15.
+
+**Two more switches, each measured alone and then together:**
+
+**(c) Label in doubt — `[fusion] voice_doubt = on|off`.** A label is *in doubt* from a failed voice
+check until its next passed check. A line of a label in doubt that cannot be checked (too
+short, or no clean speech) is unlabelled instead of judged by the cut-off alone.
+
+**(d) New voices — `[fusion] new_voices = on|off`, `new_voice_max`.** A checked line whose
+closest known label voice is below `new_voice_max` is a *new voice*. It is compared with the
+stream's new-voice labels: if one matches (≥ `voice_min`, `voice_margin` ahead of the others) the
+line is shown with that label; if none does, it starts a new candidate and stays unlabelled. A
+candidate becomes a label (a new number, never reused, never shared with another source) when a
+second line matches it; that line and later ones are shown with it. Earlier lines are not changed.
+New-voice labels learn only from lines that matched them. The label it was assigned by the
+diarizer is in doubt (c) after such a line.
+
+**Tuning (real runs; the all-pass sweep cannot show what rejected lines no longer teach):**
+tuning relays first, then the AMI tuning half for the best two settings.
+(a) ∈ {0.8, 0.85, 0.9}; (b) `voice_min`/`voice_margin` 0.6/0.1; (c) alone; (c)+(d) with
+`new_voice_max` ∈ {0.3, 0.4}. Selection rule unchanged (lowest unlabelled share on the AMI tuning
+half with ≤ 0.4 % wrong on both tuning sets).
+
+**Pass marks:** the table above, unchanged. Option 1's own aim, reported as met or missed:
+**relays (test) unlabelled ≤ 25 %** with the wrong rate still ≤ 0.5 %. Also reported per relay
+and meeting: number of labels shown, and words under a new-voice label.
